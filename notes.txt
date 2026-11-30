@@ -1,9 +1,9 @@
-RuderWerk 1.2
-- Intervalle: 12 fertige Programme (z. B. 8 × 500 m, 4 × 1.000 m, Pyramide, Tabata) und ein eigenes Intervall, Pausen laufen automatisch
-- Spiele: Geisterboot (gegen Bestzeit, letzte Fahrt oder Zielpace), Regatta gegen Neckar, Rhein und Donau, Pace halten, Watt-Jagd
-- Sprachansagen: Zwischenstände alle 250 m bis 5 min, Countdown in Pausen, „Noch 100 Meter“, Ergebnis
-- Trainingspläne: Einsteiger, 2.000 m schneller, Grundlage aufbauen, Fit in 4 Wochen
-- Neuer Bereich „Erfolge“: 43 Pokale, Level, Serien, Rhein-Reise von Konstanz bis zur Nordsee
-- Samsung Health über Health Connect
-- Datenrekorder für Rudergeräte ohne FTMS
-- Fokus-Modus jetzt auch im Hochformat, große Anzeige per Antippen umschaltbar
+RuderWerk 1.3
+- Datenrekorder lädt die Rohdaten unbekannter Rudergeräte jetzt automatisch hoch – niemand muss etwas teilen
+- Duelle mit Freunden: Einheit als Code verschicken, Freunde rudern gegen dein Boot, mit Bestenliste
+- Neue App „RuderWerk Uhr“ für die Galaxy Watch: Puls ans Handy, Live-Werte und Vibration bei Intervallen
+- Ziele: Wochen-, Kalorien- und Monatsziel als Ringe
+- Wochenrückblick sonntags um 19 Uhr und in der Auswertung
+- Trainings-Erinnerungen an wählbaren Tagen, mit der nächsten Plan-Einheit
+- Takt-Klick (Metronom) für die Ziel-Schlagzahl
+- Neue Pokale: Monatsziel und Kalorienziel

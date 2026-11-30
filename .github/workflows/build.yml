@@ -36,9 +36,9 @@ jobs:
         run: |
           VER=$(cat version.txt)
           cp app/build/outputs/apk/release/app-release.apk "ruderwerk-${VER}-release.apk"
+          cp wear/build/outputs/apk/release/wear-release.apk "ruderwerk-uhr-${VER}-release.apk"
           if gh release view "v${VER}" > /dev/null 2>&1; then
-            gh release delete-asset "v${VER}" "ruderwerk-${VER}-release.apk" -y || true
-            gh release upload "v${VER}" "ruderwerk-${VER}-release.apk" --clobber
+            gh release upload "v${VER}" "ruderwerk-${VER}-release.apk" "ruderwerk-uhr-${VER}-release.apk" --clobber
           else
-            gh release create "v${VER}" "ruderwerk-${VER}-release.apk" --title "RuderWerk ${VER}" --notes-file notes.txt --latest
+            gh release create "v${VER}" "ruderwerk-${VER}-release.apk" "ruderwerk-uhr-${VER}-release.apk" --title "RuderWerk ${VER}" --notes-file notes.txt --latest
           fi

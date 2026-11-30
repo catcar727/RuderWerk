@@ -13,7 +13,9 @@ const cfg = Object.assign({
   autoConnect: true, autoStart: true, autoPause: true, keepOn: true, vibrate: true, ghost: true,
   targetPace: 135, weekGoal: 20000, maxHr: 185, autoUpdate: true, lastRower: null, lastHr: null, mode: 'free', orient: 'auto', focus: true,
   voice: true, voiceEvery: 'd500', voiceWhat: ['pace', 'spm'], big: 'pace', custom: {n: 6, w: 'd', v: 500, rest: 90},
-  prog: null, plan: null, planDone: [], hc: false
+  prog: null, plan: null, planDone: [], hc: false,
+  recUpload: true, name: '', metro: false, metroSpm: 24, metroVol: 2, watchLive: true, monthGoal: 80000, weekKcal: 2000,
+  remOn: false, remDays: 21, remMin: 1080, reviewOn: true, duel: null
 }, LS.get('cfg', {}));
 cfg.game = Object.assign({ghost: {D: 2000, opp: 'best'}, regatta: {D: 1000, lvl: 'mittel'}, hold: {T: 600}, watt: {}}, cfg.game || {});
 if (!cfg.prog) cfg.prog = {kind: 'quick', id: cfg.mode || 'free'};
@@ -67,7 +69,9 @@ window.onConn = o => {
     else { cfg.lastHr = {a: o.a, n: o.n}; if (was !== 'on') toast('Pulsgurt verbunden'); }
     saveCfg();
   }
-  if (o.s === 'on' && o.p === 'raw' && was !== 'on') toast('Unbekanntes Protokoll – der Datenrekorder zeichnet auf');
+  if (o.s === 'on' && o.p === 'raw' && was !== 'on') { toast('Unbekanntes Protokoll – der Datenrekorder zeichnet auf' + (cfg.recUpload ? ' und lädt automatisch hoch' : '')); if (N) N.keepScreen(true); }
+  if (o.role === 'rower' && o.s !== 'on' && was === 'on' && c.p === 'raw') { recUpload(true); if (N && run.st === 'idle') N.keepScreen(false); }
+  if (o.role === 'hr' && o.s === 'on' && o.p === 'watch' && was !== 'on') toast('Uhr verbunden – Puls und Live-Werte');
   if (o.s === 'unsupported') toast((o.n || 'Gerät') + ' liefert keine bekannten Rudergerät-Daten');
   if (o.s === 'off' && was === 'on') toast((o.role === 'hr' ? 'Pulsgurt' : 'Rudergerät') + ' getrennt');
   if (o.role === 'hr' && o.s !== 'on') delete live.hrBelt;
@@ -123,6 +127,7 @@ const GAMES = {
 };
 function gameProg(type) {
   const o = cfg.game[type] || {};
+  if (type === 'ghost' && o.opp === 'duel' && cfg.duel) return PG('g:duel:' + cfg.duel.code, 'Duell · ' + cfg.duel.name + ' · ' + fmtM(cfg.duel.dist) + ' m', [{w: 'd', v: cfg.duel.dist}], {game: 'ghost'});
   if (type === 'ghost') return PG('g:ghost:' + o.D, 'Geisterboot · ' + fmtM(o.D) + ' m', [{w: 'd', v: o.D}], {game: 'ghost'});
   if (type === 'regatta') return PG('g:regatta:' + o.D, 'Regatta · ' + fmtM(o.D) + ' m', [{w: 'd', v: o.D}], {game: 'regatta'});
   if (type === 'hold') return PG('g:hold:' + o.T, 'Pace halten · ' + fmtClock(o.T), [{w: 't', v: o.T}], {game: 'hold'});
@@ -206,7 +211,7 @@ function startRun(auto) {
   if (cfg.keepOn && N) N.keepScreen(true);
   if (cfg.vibrate && N) N.vibrate(60);
   if (auto) toast('Training automatisch gestartet');
-  if (run.t < 1) say(startText(run.prog), true);
+  if (run.t < 1) { say(startText(run.prog), true); watchEvent('Los!'); }
   renderCtrl();
 }
 function pauseRun(auto) { if (run.st !== 'run') return; run.st = 'pause'; run.auto = !!auto; say('Pause'); renderCtrl(); }
@@ -245,7 +250,9 @@ function finishRun() {
   saveSessions();
   newRun(); renderModes(); renderLive();
   if (cfg.vibrate && N) N.vibrate(220);
-  say(finishText(s), true);
+  say(finishText(s), true); watchEvent('Geschafft!');
+  pushReminders();
+  if (s.game && s.game.code && s.dist >= s.game.D - 1) sbPost('ruderwerk_duel_result', {code: s.game.code, name: (cfg.name || 'Ruderer').slice(0, 40), dur: s.dur}).catch(() => {});
   if (cfg.hc) hcSend(s);
   openDetail(s.id, true);
 }
@@ -290,7 +297,7 @@ function endStep() {
   }
   if (run.step >= run.prog.steps.length - 1) return finishRun();
   if (st.rest > 0) {
-    run.phase = 'rest'; run.restEnd = run.t + st.rest;
+    run.phase = 'rest'; run.restEnd = run.t + st.rest; watchEvent('Pause');
     if (cfg.vibrate && N) N.vibrate(300);
     if (!(run.game && run.game.type === 'watt')) {
       const p = run.reps[run.reps.length - 1], t = p.t1 - p.t0, d = p.d1 - p.d0;
@@ -302,6 +309,7 @@ function beginStep(i) {
   run.step = i; run.phase = 'work'; run.sT = run.t; run.sD = run.d; run.still = 0;
   if (cfg.vibrate && N) N.vibrate(400);
   say('Los! Intervall ' + (i + 1) + ' von ' + run.prog.steps.length + '.', true);
+  watchEvent('Los! Intervall ' + (i + 1));
 }
 
 // Takt: Zeit hochzählen, Probe pro Sekunde, Auto-Pause, Ziel prüfen
@@ -334,6 +342,7 @@ setInterval(() => {
       }
     }
   }
+  metroTick(); watchTick();
   renderLive();
 }, 250);
 
@@ -386,6 +395,7 @@ function bestWin(S, D) {
 function distAt(S, t) { if (!S.length) return 0; if (t <= S[0][0]) return S[0][1] * Math.max(0, t) / Math.max(1, S[0][0]); for (let i = 1; i < S.length; i++) if (S[i][0] >= t) { const a = S[i - 1], b = S[i]; return a[1] + (b[1] - a[1]) * ((t - a[0]) / Math.max(.01, b[0] - a[0])); } return S[S.length - 1][1]; }
 function timeAt(S, d) { for (let i = 1; i < S.length; i++) if (S[i][1] >= d) { const a = S[i - 1], b = S[i]; return a[0] + (b[0] - a[0]) * ((d - a[1]) / Math.max(.01, b[1] - a[1])); } return 0; }
 function ghostCurve(D, opp) {
+  if (opp === 'duel' && cfg.duel) { const S = cfg.duel.samples, T = timeAt(S, D) || cfg.duel.dur; return {f: e => Math.min(D, distAt(S, e)), T, label: 'Duell · ' + cfg.duel.name + ' ' + fmtT(T), code: cfg.duel.code}; }
   if (opp === 'best') {
     let c = null;
     sessions.forEach(s => { const r = s.s && bestWin(s.s, D); if (r && (!c || r.t < c.T)) c = {S: s.s, t0: r.t0, T: r.t}; });
@@ -426,7 +436,7 @@ function gameStatusSpoken() {
 }
 function gameResult(r, s) {
   const g = r.game;
-  if (g.type === 'ghost') { const diff = g.ghost.T - r.t; return {type: 'ghost', D: g.D, won: diff > 0 && r.d >= g.D - 1, diff: +diff.toFixed(1), opp: g.ghost.label}; }
+  if (g.type === 'ghost') { const diff = g.ghost.T - r.t; return {type: 'ghost', D: g.D, won: diff > 0 && r.d >= g.D - 1, diff: +diff.toFixed(1), opp: g.ghost.label, code: g.ghost.code || null}; }
   if (g.type === 'regatta') { const done = r.d >= g.D - 1; const place = done ? 1 + g.boats.filter(b => g.D / 500 * b.p < r.t).length : 4; return {type: 'regatta', D: g.D, lvl: g.lvl, place, of: 4, boats: g.boats.map(b => ({n: b.n, t: +(g.D / 500 * b.p).toFixed(1)}))}; }
   if (g.type === 'hold') return {type: 'hold', score: g.score, pct: +(g.inn / Math.max(1, g.tot)).toFixed(3), streak: g.bestStreak, target: cfg.targetPace};
   if (g.type === 'watt') return {type: 'watt', score: g.score, reps: g.reps};
@@ -617,6 +627,7 @@ $('#sheetBody').addEventListener('click', e => {
   }
   const cw = e.target.closest('[data-cw]');
   if (cw) { cfg.custom.w = cw.dataset.cw; cfg.custom.v = cfg.custom.w === 'd' ? 500 : 60; saveCfg(); return openIntervals(); }
+  if (e.target.closest('[data-duelload]')) return loadDuel($('#duelIn').value);
   const g = e.target.closest('[data-gsel]');
   if (g) { setProg({kind: 'game', id: g.dataset.gsel}); cbNo = null; closeSheet(); return toast(GAMES[g.dataset.gsel].name + ' gewählt'); }
   const go = e.target.closest('[data-gopt]');
@@ -625,7 +636,9 @@ $('#sheetBody').addEventListener('click', e => {
 function openGames() {
   const o = cfg.game, chip = (type, k, v, l) => `<button class="chip ${o[type][k] === v ? 'on' : ''}" data-gopt="${type}:${k}:${v}">${l}</button>`;
   const opt = {
-    ghost: `<div class="chips">${[500, 1000, 2000, 5000].map(D => chip('ghost', 'D', D, fmtM(D) + ' m')).join('')}</div><div class="chips">${chip('ghost', 'opp', 'best', 'Bestzeit')}${chip('ghost', 'opp', 'last', 'Letzte Fahrt')}${chip('ghost', 'opp', 'target', 'Zielpace')}</div>`,
+    ghost: `<div class="chips">${chip('ghost', 'opp', 'best', 'Bestzeit')}${chip('ghost', 'opp', 'last', 'Letzte Fahrt')}${chip('ghost', 'opp', 'target', 'Zielpace')}${chip('ghost', 'opp', 'duel', 'Duell-Code')}</div>` +
+      (o.ghost.opp === 'duel' ? `<div class="duel-in"><input id="duelIn" maxlength="6" placeholder="Code, z. B. K7MX2Q" value="${cfg.duel ? esc(cfg.duel.code) : ''}" autocapitalize="characters"><button class="btn" data-duelload="1">Laden</button></div>${cfg.duel ? `<div class="muted" style="font-size:12.5px">Gegner: ${esc(cfg.duel.name)} · ${fmtM(cfg.duel.dist)} m in ${fmtT(cfg.duel.dur)}</div>` : ''}`
+        : `<div class="chips">${[500, 1000, 2000, 5000].map(D => chip('ghost', 'D', D, fmtM(D) + ' m')).join('')}</div>`),
     regatta: `<div class="chips">${[500, 1000, 2000].map(D => chip('regatta', 'D', D, fmtM(D) + ' m')).join('')}</div><div class="chips">${chip('regatta', 'lvl', 'locker', 'Locker')}${chip('regatta', 'lvl', 'mittel', 'Mittel')}${chip('regatta', 'lvl', 'stark', 'Stark')}</div>`,
     hold: `<div class="chips">${[300, 600, 1200].map(T => chip('hold', 'T', T, fmtClock(T))).join('')}</div>`,
     watt: ''
@@ -663,7 +676,7 @@ const found = new Map();
 let scanOn = false, scanFilter = 'fit';
 const KIND = {
   rower: {l: 'Rudergerät (FTMS)', fit: 1, role: 'rower'}, c2: {l: 'Concept2 PM5', fit: 1, role: 'rower'},
-  ftms: {l: 'Fitnessgerät (FTMS)', fit: 1, role: 'rower'}, hr: {l: 'Pulsgurt', fit: 1, role: 'hr'}, other: {l: 'Bluetooth-Gerät', fit: 0, role: 'rower'}
+  ftms: {l: 'Fitnessgerät (FTMS)', fit: 1, role: 'rower'}, hr: {l: 'Pulsgurt', fit: 1, role: 'hr'}, watch: {l: 'Uhr · RuderWerk Uhr', fit: 1, role: 'hr'}, other: {l: 'Bluetooth-Gerät', fit: 0, role: 'rower'}
 };
 const ROWISH = /row|ruder|rudern|pm5|concept|c2|ftms|kingsmith|merach|xterra|skandika|hydrow|waterrower|sportstech|capital|kettler|first ?degree|domyos|aviron|ergatta|yosuda|echelon|renpho|snode/i;
 const ICON = {
@@ -672,7 +685,7 @@ const ICON = {
   other: '<svg viewBox="0 0 24 24"><path d="M7 7l10 10-5 4V3l5 4L7 17"/></svg>'
 };
 window.onScan = o => {
-  const k = o.k === 'other' && ROWISH.test(o.n) ? 'rower' : o.k;
+  const k = o.k === 'other' && ROWISH.test(o.n) ? 'rower' : o.k === 'hr' && /watch|galaxy|uhr|wear/i.test(o.n) ? 'watch' : o.k;
   found.set(o.a, Object.assign(found.get(o.a) || {}, o, {k, seen: Date.now()}));
   renderFound();
 };
@@ -688,7 +701,7 @@ function renderFound() {
   const list = [...found.values()].filter(d => (scanFilter === 'all' || KIND[d.k].fit) && d.a !== conn.rower.a && d.a !== conn.hr.a)
     .sort((a, b) => KIND[b.k].fit - KIND[a.k].fit || b.r - a.r);
   const hidden = found.size - list.length;
-  $('#found').innerHTML = list.length ? list.map(d => `<button class="dev ${KIND[d.k].fit ? 'fit' : ''}" data-dev="${esc(d.a)}"><span class="ic">${ICON[d.k === 'hr' ? 'hr' : KIND[d.k].fit ? 'rower' : 'other']}</span><span class="l"><div class="n">${esc(d.n || 'Unbenanntes Gerät')}</div><div class="p">${KIND[d.k].l} · ${d.r} dBm</div></span>${sig(d.r)}</button>`).join('')
+  $('#found').innerHTML = list.length ? list.map(d => `<button class="dev ${KIND[d.k].fit ? 'fit' : ''}" data-dev="${esc(d.a)}"><span class="ic">${ICON[d.k === 'hr' || d.k === 'watch' ? 'hr' : KIND[d.k].fit ? 'rower' : 'other']}</span><span class="l"><div class="n">${esc(d.n || 'Unbenanntes Gerät')}</div><div class="p">${KIND[d.k].l} · ${d.r} dBm</div></span>${sig(d.r)}</button>`).join('')
     : `<div class="empty">${scanOn ? 'Noch nichts gefunden …' : 'Starte die Suche, um Geräte in der Nähe zu finden.'}${hidden && scanFilter === 'fit' ? '<br><small>' + hidden + ' weitere Geräte unter „Alle Geräte“.</small>' : ''}</div>`;
 }
 function renderLinked() {
@@ -696,7 +709,7 @@ function renderLinked() {
   const row = (role, c) => {
     const st = {on: 'Verbunden', connecting: 'Verbinde …', discover: 'Verbinde …', reconnect: 'Verbinde erneut …'}[c.s];
     if (!st) return '';
-    const proto = {ftms: 'FTMS', c2: 'Concept2 PM5', hr: 'Pulsgurt', demo: 'Demo', raw: 'Unbekanntes Protokoll'}[c.p] || '';
+    const proto = {ftms: 'FTMS', c2: 'Concept2 PM5', hr: 'Pulsgurt', demo: 'Demo', raw: 'Unbekanntes Protokoll', watch: 'Uhr · Puls & Live-Werte'}[c.p] || '';
     return `<div class="dev fit"><span class="ic">${ICON[role === 'hr' ? 'hr' : 'rower']}</span><span class="l"><div class="n">${esc(c.n || (role === 'hr' ? 'Pulsgurt' : 'Rudergerät'))}</div><div class="p">${st}${proto ? ' · ' + proto : ''}${role === 'rower' && live.bat != null ? ' · Akku ' + live.bat + ' %' : ''}</div></span>${c.p === 'raw' ? '<button class="btn solid" data-rec="1" style="margin-right:6px">Rekorder</button>' : ''}<button class="btn" data-unlink="${role}">Trennen</button></div>`;
   };
   const h = row('rower', conn.rower) + row('hr', conn.hr);
@@ -790,7 +803,7 @@ function renderStats() {
   const dist = sum('dist'), dur = sum('dur');
   $('#sumStats').innerHTML = `<div>${list.length}<small>Einheiten</small></div><div>${fmtKm(dist)}<small>Strecke</small></div><div>${fmtDur(dur)}<small>Zeit</small></div><div>${dist ? fmtPs(dur / (dist / 500)) : '–:––'}<small>Ø Pace /500 m</small></div><div>${fmtM(sum('kcal'))}<small>kcal</small></div><div>${fmtM(sum('strokes'))}<small>Züge</small></div>`;
   renderBars(list, from, n, unit);
-  renderWeek(); renderTrend(); renderBests(); renderSessList();
+  renderGoalsRings(); weekReview(); renderTrend(); renderBests(); renderSessList();
 }
 function renderBars(list, from, n, unit) {
   let buckets = [], labels = [], curIdx = -1;
@@ -905,11 +918,16 @@ function openDetail(id, fresh) {
   }
   h += `<div class="sec"><h2>Notiz</h2><input class="note-in" id="detNote" placeholder="z. B. Widerstand 5, locker" value="${esc(s.note || '')}"></div>`;
   if (cfg.hc && !s.hc) h += `<button class="btn wide" id="detHc">An Samsung Health senden</button>`;
+  const duelCode = (s.game && s.game.code) || s.duelCode;
+  if (duelCode) h += '<div id="duelBoard"></div>';
+  if (s.s && s.s.length > 10 && !(s.game && s.game.code)) h += `<button class="btn wide" id="detDuel">${s.duelCode ? 'Duell erneut teilen · ' + s.duelCode : 'Als Duell an Freunde schicken'}</button>`;
   h += `<button class="btn wide" id="detShare">Ergebnis teilen</button><button class="btn wide" id="detCsv">Messwerte als CSV speichern</button><button class="btn wide ghostb" id="detDel" style="color:var(--red);border-color:var(--line2)">Einheit löschen</button>`;
   $('#detBody').innerHTML = h; $('#detBody').scrollTop = 0;
   $('#detail').hidden = false;
   $('#detNote').addEventListener('change', e => { s.note = e.target.value.trim(); saveSessions(); });
   $('#detShare').addEventListener('click', () => shareSession(s));
+  if ($('#detDuel')) $('#detDuel').addEventListener('click', () => shareDuel(s));
+  if (duelCode) duelBoard(duelCode, $('#duelBoard'));
   if ($('#detHc')) $('#detHc').addEventListener('click', () => { if (!hcSend(s)) hcEnable(); });
   $('#detCsv').addEventListener('click', () => sampleCsv(s));
   $('#detDel').addEventListener('click', () => confirmBox('Einheit löschen?', 'Das lässt sich nicht rückgängig machen.', 'Löschen', () => { sessions = sessions.filter(x => x.id !== s.id); saveSessions(); closeDetail(); renderStats(); toast('Gelöscht'); }));
@@ -1002,6 +1020,8 @@ const TROPHIES = [
   ['rbs', 'Basel erreicht', 'Rhein-Reise: 166 km bis Basel', 's', a => a.km >= 166],
   ['rkn', 'Köln erreicht', 'Rhein-Reise: 688 km bis Köln', 'g', a => a.km >= 688],
   ['rns', 'Nordsee!', 'Rhein-Reise: Konstanz bis zur Nordsee', 'g', a => a.km >= 1032],
+  ['mo1', 'Monatsziel', 'Ein Monatsziel geschafft', 's', a => a.monthGoal],
+  ['kc1', 'Kalorienziel', 'Ein Kalorien-Wochenziel geschafft', 'b', a => a.kcalGoal],
   ['plan', 'Planerfüller', 'Einen Trainingsplan abgeschlossen', 'g', a => a.plans >= 1]
 ].map(([id, n, d, t, f]) => ({id, n, d, t, f}));
 const trophyById = id => TROPHIES.find(t => t.id === id) || {n: id, d: '', t: 'b'};
@@ -1013,7 +1033,8 @@ const weekKey = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(
 /** Geht alle Einheiten chronologisch durch und merkt sich, wann jeder Pokal erreicht wurde. */
 function trophyState() {
   const asc = sessions.slice().sort((a, b) => a.start - b.start);
-  const a = {count: 0, km: 0, maxDist: 0, maxDur: 0, b2k: 0, b500: 0, dayStreak: 0, weekStreak: 0, ints: 0, ghostWins: 0, regWins: 0, regStrong: 0, holdBest: 0, wattBest: 0, early: false, night: false, plans: 0};
+  const a = {count: 0, km: 0, maxDist: 0, maxDur: 0, b2k: 0, b500: 0, dayStreak: 0, weekStreak: 0, ints: 0, ghostWins: 0, regWins: 0, regStrong: 0, holdBest: 0, wattBest: 0, early: false, night: false, plans: 0, monthGoal: false, kcalGoal: false};
+  const months = {}, wkc = {};
   const days = new Set(), weeks = {}, got = {};
   const plans = (cfg.planDone || []).slice().sort((x, y) => x.at - y.at);
   const check = (at, sid) => TROPHIES.forEach(t => { if (!got[t.id] && t.f(a)) got[t.id] = {id: t.id, at, sid}; });
@@ -1031,6 +1052,8 @@ function trophyState() {
     // Wochenserie
     const wk = weekKey(s.start); weeks[wk] = (weeks[wk] || 0) + (s.dist || 0);
     let m = 0, w = wk; while (weeks[w] >= cfg.weekGoal) { m++; w -= 7 * 864e5; const dd = new Date(w + 12 * 36e5); w = weekKey(dd); } a.weekStreak = Math.max(a.weekStreak, m);
+    const mk = new Date(s.start).getFullYear() * 100 + new Date(s.start).getMonth(); months[mk] = (months[mk] || 0) + (s.dist || 0); if (months[mk] >= cfg.monthGoal) a.monthGoal = true;
+    wkc[wk] = (wkc[wk] || 0) + (s.kcal || 0); if (wkc[wk] >= cfg.weekKcal) a.kcalGoal = true;
     a.plans = plans.filter(p => p.at <= s.start + 6 * 36e5).length;
     check(s.start, s.id);
   });
@@ -1141,11 +1164,15 @@ window.onInfo = o => { rec.info[o.k] = o.v; };
 window.onServices = o => { rec.services = o.list || []; };
 function openRecorder() {
   openSheet('Datenrekorder', `<p>Dein Gerät spricht kein bekanntes Protokoll. RuderWerk zeichnet alles auf, was es sendet. So geht’s:</p>
-    <ol class="ds" style="padding-left:18px;margin:0"><li>1 Minute ruhig rudern, dann 30 Sekunden schnell, dann 20 Sekunden stoppen.</li><li>Merke dir die Werte am Display deines Geräts (Meter, Zeit, Schlagzahl).</li><li>„Aufnahme teilen“ tippen und mir schicken – ich baue dann dein Gerät in RuderWerk ein.</li></ol>
+    <ol class="ds" style="padding-left:18px;margin:0"><li>Einfach rudern – 1 Minute ruhig, 30 Sekunden schnell, 20 Sekunden Pause ist ideal.</li><li>Die Aufnahme wird automatisch hochgeladen, du musst nichts teilen.</li><li>Wenn möglich unten eintragen, was das Display am Ende zeigt.</li></ol>
     <div class="fb-l">Gerät</div><div class="muted" style="font-size:13px;line-height:1.5">${esc(conn.rower.n || '–')} · ${esc(conn.rower.a || '')}${Object.keys(rec.info).map(k => '<br>' + esc(k) + ': ' + esc(rec.info[k])).join('')}</div>
+    <div class="fb-l">Upload</div><div class="muted" id="recUp" style="font-size:13px"></div>
+    <div class="fb-l">Anzeige am Gerät <span class="muted">(optional, hilft beim Entschlüsseln)</span></div>
+    <div class="duel-in"><input id="recNote" placeholder="z. B. 520 m · 2:31 · 24 s/min"><button class="btn" id="recNoteGo">Senden</button></div>
     <div class="fb-l">Live-Daten <span class="muted" id="recCount"></span></div><div id="recLive"></div>
     <button class="btn solid wide" id="recShare">Aufnahme teilen</button><button class="btn wide" id="recSave">Als Datei speichern</button><button class="btn wide ghostb" id="recClear">Aufnahme leeren</button>`);
-  renderRecLive();
+  renderRecLive(); renderRecUp();
+  $('#recNoteGo').onclick = () => { const v = $('#recNote').value.trim(); if (!v) return; if (!rec.t0) rec.t0 = Date.now(); rec.lines.push(((Date.now() - rec.t0) / 1000).toFixed(2) + ' NOTIZ ' + v); $('#recNote').value = ''; toast('Notiz gespeichert'); recUpload(true); };
   $('#recShare').onclick = () => { if (N) N.share('RuderWerk Datenrekorder', recText(2500)); };
   $('#recSave').onclick = () => saveFile('ruderwerk-rekorder-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.txt', recText(20000));
   $('#recClear').onclick = () => { rec.lines = []; rec.t0 = 0; Object.values(rec.chars).forEach(c => c.n = 0); renderRecLive(); };
@@ -1161,6 +1188,159 @@ function recText(max) {
   L.push('', 'Dienste:'); rec.services.forEach(s => L.push('  ' + s));
   L.push('', 'Zeit_s Merkmal Daten(hex)'); return L.concat(rec.lines.slice(-max)).join('\n');
 }
+
+/* ---------- Cloud (Supabase): automatischer Upload des Datenrekorders, Duelle ---------- */
+const SB = {url: 'https://lbaberwpquoiirzgdwyj.supabase.co', key: 'sb_publishable_SM3NAaZiIdBtvdmlbtFfeA_IcJlR1FL',
+  anon: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxiYWJlcndwcXVvaWlyemdkd3lqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUyOTEzNTQsImV4cCI6MjExMDg2NzM1NH0.l6CZ0xfOlt4bjXi3I5JKgA0LzGJPh-XZCWTf9tqxfCU'};
+async function sbPost(path, body, wantJson) {
+  const go = h => fetch(SB.url + '/rest/v1/' + path, {method: 'POST', headers: Object.assign({'Content-Type': 'application/json', Prefer: 'return=minimal'}, h), body: JSON.stringify(body)});
+  let r = await go({apikey: SB.key});
+  if (r.status === 401 || r.status === 403) r = await go({apikey: SB.anon, Authorization: 'Bearer ' + SB.anon});
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return wantJson ? r.json() : true;
+}
+if (!cfg.iid) { cfg.iid = 'rw-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); saveCfg(); }
+Object.assign(rec, {sent: 0, chunk: 0, upAt: 0, upErr: '', busy: false});
+async function recUpload(force) {
+  if (!cfg.recUpload || rec.busy || rec.lines.length <= rec.sent) return;
+  if (!force && rec.lines.length - rec.sent < 20 && Date.now() - rec.upAt < 120000) return;
+  rec.busy = true;
+  const part = rec.lines.slice(rec.sent, rec.sent + 4000);
+  try {
+    await sbPost('ruderwerk_rec', {install_id: cfg.iid, app_ver: VER, device_name: (conn.rower.n || '').slice(0, 120), device_addr: (conn.rower.a || '').slice(0, 40),
+      info: Object.assign({start: rec.t0 ? new Date(rec.t0).toISOString() : null, phone: devInfo()}, rec.info), services: rec.services, chunk: rec.chunk, lines: part.join('\n')});
+    rec.sent += part.length; rec.chunk++; rec.upAt = Date.now(); rec.upErr = '';
+  } catch (e) { rec.upErr = e.message || 'Fehler'; }
+  rec.busy = false;
+  if ($('#recUp')) renderRecUp();
+}
+setInterval(() => recUpload(false), 30000);
+function renderRecUp() {
+  const el = $('#recUp'); if (!el) return;
+  el.textContent = !cfg.recUpload ? 'Automatischer Upload ist aus' : rec.upErr ? 'Upload fehlgeschlagen (' + rec.upErr + ') – neuer Versuch in 30 s'
+    : rec.upAt ? 'Automatisch hochgeladen: ' + rec.sent + ' Pakete · zuletzt ' + dTime(rec.upAt) : 'Wird automatisch alle 30 Sekunden hochgeladen';
+}
+
+const DUEL_CH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const newCode = () => Array.from({length: 6}, () => DUEL_CH[Math.floor(Math.random() * DUEL_CH.length)]).join('');
+async function shareDuel(s) {
+  if (!s.s || s.s.length < 10 || s.dist < 100) return toast('Für ein Duell braucht es Messwerte');
+  if (!s.duelCode) {
+    const code = newCode();
+    try { await sbPost('ruderwerk_duel', {code, name: (cfg.name || 'Ruderer').slice(0, 40), dist: Math.round(s.dist), dur: s.dur, samples: s.s.map(x => [x[0], x[1]])}); }
+    catch (e) { return toast('Duell konnte nicht angelegt werden (' + e.message + ')'); }
+    s.duelCode = code; saveSessions();
+  }
+  const txt = `Ruder gegen mich in RuderWerk! ${fmtKm(s.dist)} in ${fmtT(s.dur)}.\nIn RuderWerk: Spiele › Gegen dich selbst › Duell-Code ${s.duelCode}`;
+  if (N) N.share('RuderWerk-Duell', txt); else toast('Code ' + s.duelCode);
+  if (!$('#detail').hidden) openDetail(s.id);
+}
+async function loadDuel(code) {
+  code = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z2-9]{6}$/.test(code)) return toast('Der Code hat 6 Zeichen');
+  try {
+    const d = await sbPost('rpc/ruderwerk_get_duel', {p_code: code}, true);
+    if (!d) return toast('Code nicht gefunden');
+    cfg.duel = {code: d.code, name: d.name || 'Unbekannt', dist: d.dist, dur: +d.dur, samples: d.samples};
+    cfg.game.ghost.opp = 'duel'; saveCfg();
+    setProg({kind: 'game', id: 'ghost'}); openGames();
+    toast('Duell gegen ' + cfg.duel.name + ' geladen');
+  } catch (e) { toast('Laden fehlgeschlagen (' + e.message + ')'); }
+}
+async function duelBoard(code, el) {
+  try {
+    const d = await sbPost('rpc/ruderwerk_get_duel', {p_code: code}, true);
+    if (!d || !el) return;
+    const rows = [{name: (d.name || '?') + ' (Vorlage)', dur: +d.dur}].concat((d.results || []).map(r => ({name: r.name || '?', dur: +r.dur}))).sort((a, b) => a.dur - b.dur);
+    el.innerHTML = `<div class="sec"><h2>Duell ${esc(code)} <span class="muted">${fmtM(d.dist)} m · ${rows.length} Fahrten</span></h2>${rows.slice(0, 10).map((r, i) => `<div class="best"><div class="l">${i + 1}. ${esc(r.name)}</div><div class="v">${fmtT(r.dur)}</div></div>`).join('')}</div>`;
+  } catch (e) {}
+}
+
+/* ---------- Takt-Klick (Metronom) ---------- */
+let actx = null, metroNext = 0;
+function metroTick() {
+  if (!cfg.metro || run.st !== 'run' || run.phase !== 'work') { metroNext = 0; return; }
+  try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) { return; }
+  const iv = 60 / cfg.metroSpm, now = actx.currentTime, vol = {1: .25, 2: .55, 3: 1}[cfg.metroVol] || .55;
+  if (metroNext < now) metroNext = now + .05;
+  while (metroNext < now + .4) { click(metroNext, 1500, vol); click(metroNext + iv / 3, 900, vol * .35); metroNext += iv; }
+}
+function click(t, f, v) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.frequency.value = f; o.type = 'sine';
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .004); g.gain.exponentialRampToValueAtTime(.001, t + .06);
+  o.connect(g).connect(actx.destination); o.start(t); o.stop(t + .08);
+}
+$('#btnStart').addEventListener('click', () => { try { if (cfg.metro && !actx) actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} });
+
+/* ---------- Uhr: Live-Werte senden ---------- */
+let watchEv = {t: 0, txt: '', buzz: false}, watchLast = 0;
+function watchEvent(txt) { watchEv = {t: Date.now(), txt, buzz: true}; watchLast = 0; }
+function watchTick() {
+  if (!N || !N.watchSend || conn.hr.s !== 'on' || conn.hr.p !== 'watch' || !cfg.watchLive) return;
+  const now = Date.now(), idle = run.st === 'idle';
+  if (now - watchLast < (idle ? 5000 : 1000)) return;
+  watchLast = now;
+  const p = run.prog, st = p.steps[run.step] || p.steps[0], g = run.game;
+  let x = '';
+  if (now - watchEv.t < 6000) x = watchEv.txt;
+  else if (idle) x = 'Bereit';
+  else if (run.phase === 'rest') x = 'Pause ' + fmtT(Math.max(0, run.restEnd - run.t));
+  else if (g && g.type === 'ghost') { const d = Math.round(run.d - g.ghost.f(run.t)); x = (d >= 0 ? '+' : '−') + Math.abs(d) + ' m zum Geist'; }
+  else if (g && g.type === 'regatta') x = 'Platz ' + placeNow(g) + ' von 4';
+  else if (g && g.type === 'hold') x = g.score + ' Punkte';
+  else if (p.steps.length > 1) x = 'Intervall ' + (run.step + 1) + '/' + p.steps.length;
+  const tLeft = st.w === 't' && !idle && run.phase === 'work', dLeft = st.w === 'd' && !idle && run.phase === 'work';
+  const msg = (watchEv.buzz ? '!' : '') + [fmtPs(curPace()), fmtT(tLeft ? st.v - (run.t - run.sT) : run.t), fmtM(dLeft ? Math.max(0, st.v - (run.d - run.sD)) : run.d) + ' m', (live.spm ? Math.round(live.spm) : '–') + ' s/min', x].join('|');
+  watchEv.buzz = false;
+  N.watchSend(msg);
+}
+
+/* ---------- Ziele (Woche Meter/kcal, Monat Meter) ---------- */
+function goalRing(pc, big, sub) {
+  const C = 2 * Math.PI * 30;
+  return `<div class="gr"><svg viewBox="0 0 70 70"><circle class="bg" cx="35" cy="35" r="30"/><circle class="fg ${pc >= 1 ? 'full' : ''}" cx="35" cy="35" r="30" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - Math.min(1, pc))}"/></svg><b>${Math.round(pc * 100)} %</b><span>${big}</span><small>${sub}</small></div>`;
+}
+function renderGoalsRings() {
+  const w0 = periodRange('week')[0], m0 = periodRange('month')[0];
+  const wk = sessions.filter(s => s.start >= w0), mo = sessions.filter(s => s.start >= m0);
+  const wd = wk.reduce((a, s) => a + s.dist, 0), wkc = wk.reduce((a, s) => a + (s.kcal || 0), 0), md = mo.reduce((a, s) => a + s.dist, 0);
+  const days = 7 - ((new Date().getDay() + 6) % 7), mdays = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() - new Date().getDate() + 1;
+  $('#weekTxt').textContent = 'noch ' + days + (days === 1 ? ' Tag' : ' Tage') + ' diese Woche';
+  $('#weekGoal').innerHTML = `<div class="grs">${goalRing(wd / cfg.weekGoal, 'Woche', fmtKm(wd) + ' / ' + fmtKm(cfg.weekGoal))}${goalRing(wkc / cfg.weekKcal, 'Kalorien', fmtM(wkc) + ' / ' + fmtM(cfg.weekKcal) + ' kcal')}${goalRing(md / cfg.monthGoal, 'Monat', fmtKm(md) + ' / ' + fmtKm(cfg.monthGoal) + ' · ' + mdays + ' T')}</div>`;
+}
+
+/* ---------- Wochenrückblick ---------- */
+function weekReview() {
+  const now = new Date(), w0 = periodRange('week')[0];
+  // Laufende Woche, solange darin gerudert wurde – sonst die letzte volle Woche
+  const cur = sessions.some(x => x.start >= w0);
+  const from = cur ? w0 : w0 - 7 * 864e5, to = from + 7 * 864e5;
+  const L = sessions.filter(s => s.start >= from && s.start < to), P = sessions.filter(s => s.start >= from - 7 * 864e5 && s.start < from);
+  const sum = (a, k) => a.reduce((x, s) => x + (s[k] || 0), 0);
+  const d = sum(L, 'dist'), pd = sum(P, 'dist'), t = sum(L, 'dur'), kc = sum(L, 'kcal');
+  const trs = trophyState().filter(x => x.at >= from && x.at < to);
+  const best = L.filter(s => s.pace > 0 && s.dist >= 500).sort((a, b) => a.pace - b.pace)[0];
+  const lbl = new Date(from).toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit'}) + ' – ' + new Date(to - 1).toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit'});
+  if (!L.length && !P.length) { $('#review').innerHTML = '<div class="empty">Der erste Rückblick erscheint nach deiner ersten Trainingswoche.</div>'; $('#reviewHint').textContent = lbl; return; }
+  $('#reviewHint').textContent = (cur ? 'diese Woche · ' : 'letzte Woche · ') + lbl;
+  const diff = pd ? Math.round((d - pd) / pd * 100) : null;
+  $('#review').innerHTML = `<div class="stats"><div>${L.length}<small>Einheiten</small></div><div>${fmtKm(d)}<small>Meter${diff != null ? ` · <span class="${diff >= 0 ? 'up' : 'down'}">${diff >= 0 ? '+' : ''}${diff} %</span>` : ''}</small></div><div>${fmtDur(t)}<small>Zeit</small></div><div>${fmtM(kc)}<small>kcal</small></div></div>
+    ${best ? `<div class="best" data-open="${best.id}"><div class="l">Schnellste Einheit<small>${dDate(best.start)} · ${fmtKm(best.dist)}</small></div><div class="v">${fmtPs(best.pace)}</div></div>` : ''}
+    ${trs.length ? `<div class="best"><div class="l">Neue Pokale<small>${trs.map(x => trophyById(x.id).n).join(' · ')}</small></div></div>` : ''}
+    <div class="best"><div class="l">Wochenziel<small>${d >= cfg.weekGoal ? 'geschafft' : Math.round(d / cfg.weekGoal * 100) + ' % von ' + fmtKm(cfg.weekGoal)}</small></div></div>`;
+}
+
+/* ---------- Erinnerungen ---------- */
+const DAYN = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+function pushReminders() {
+  if (!N || !N.setReminders) return;
+  const n = planNext();
+  N.setReminders(JSON.stringify({trainOn: !!cfg.remOn, days: cfg.remDays, min: cfg.remMin, reviewOn: !!cfg.reviewOn, weekGoal: cfg.weekGoal,
+    text: n ? 'Trainingsplan ' + n.plan.name + ': Woche ' + (n.w + 1) + ', Einheit ' + (n.k + 1) + ' – ' + n.prog.name : ''}));
+}
+const fmtMin = m => pad(Math.floor(m / 60)) + ':' + pad(m % 60);
+window.onOpen = w => { closeNews(); if (w === 'stats') show('stats'); else show('row'); };
 
 /* ---------- CSV ---------- */
 const CSV_HEAD = 'Datum;Uhrzeit;Dauer_s;Meter;Pace_500m_s;Schlagzahl;Zuege;Watt_Schnitt;Watt_Max;kcal;Puls_Schnitt;Puls_Max;Modus;Geraet;Notiz';
@@ -1214,7 +1394,7 @@ function confirmBox(t, p, yes, onYes, onNo) {
 /* ---------- Einstellungen ---------- */
 function sw(k, l, sub) { return `<label class="set"><div class="l">${l}${sub ? `<small>${sub}</small>` : ''}</div><span class="sw"><input type="checkbox" data-cfg="${k}" ${cfg[k] ? 'checked' : ''}><span></span></span></label>`; }
 function stepper(k, l, sub, txt) { return `<div class="set"><div class="l">${l}${sub ? `<small>${sub}</small>` : ''}</div><div class="step"><button data-st="${k}" data-dir="-1">−</button><b>${txt}</b><button data-st="${k}" data-dir="1">+</button></div></div>`; }
-const STEP = {targetPace: [1, 80, 300], weekGoal: [2500, 2500, 200000], maxHr: [1, 120, 220]};
+const STEP = {targetPace: [1, 80, 300], weekGoal: [2500, 2500, 200000], maxHr: [1, 120, 220], monthGoal: [10000, 10000, 1000000], weekKcal: [250, 250, 20000], metroSpm: [1, 14, 40], remMin: [30, 0, 1410]};
 function renderSettings() {
   const perm = !N || N.permsOk(), bt = N ? N.btState() : 'ok';
   $('#settings').innerHTML = `
@@ -1223,6 +1403,9 @@ function renderSettings() {
     ${!perm ? `<div class="set"><div class="l">Bluetooth-Erlaubnis fehlt<small>„Geräte in der Nähe“ wird für die Suche gebraucht.</small></div><button class="btn" id="sPerm">Erlauben</button></div>` : bt === 'off' ? `<div class="set"><div class="l">Bluetooth ist aus</div><button class="btn" id="sBt">Einschalten</button></div>` : ''}
     ${sw('autoConnect', 'Automatisch verbinden', 'Beim Öffnen mit dem zuletzt genutzten Rudergerät und Pulsgurt')}
     <div class="set"><div class="l">Datenrekorder<small>Für Geräte ohne FTMS: zeichnet die Rohdaten auf, damit dein Gerät eingebaut werden kann${rec.lines.length ? ' · ' + rec.lines.length + ' Pakete' : ''}</small></div><button class="btn" id="sRec">Öffnen</button></div>
+    ${sw('recUpload', 'Rohdaten automatisch hochladen', 'Aufnahmen unbekannter Geräte gehen automatisch zur Auswertung – nur Gerätedaten, keine persönlichen Daten')}
+    <div class="sec-t">Uhr</div>
+    ${sw('watchLive', 'Live-Werte auf der Uhr', 'Mit der App „RuderWerk Uhr“ auf der Galaxy Watch: Puls zum Handy, Pace, Zeit, Meter und Hinweise zur Uhr – Uhr verbinden über Geräte › Suche')}
     <div class="sec-t">Sprachansagen</div>
     ${sw('voice', 'Ansagen', 'Zwischenstände, Intervalle, Spiele und Ergebnis – Musik wird kurz leiser')}
     <div class="set"><div class="l">Wie oft<div class="chips" style="margin-top:8px">${[['d250', '250 m'], ['d500', '500 m'], ['d1000', '1.000 m'], ['t60', '1 min'], ['t120', '2 min'], ['t300', '5 min']].map(([k, l]) => `<button class="chip ${cfg.voiceEvery === k ? 'on' : ''}" data-ve="${k}">${l}</button>`).join('')}</div></div></div>
@@ -1234,7 +1417,19 @@ function renderSettings() {
     ${sw('ghost', 'Zielpace anzeigen', 'Zeigt, wie viele Meter du vor oder hinter deiner Zielpace liegst')}
     ${stepper('targetPace', 'Zielpace', 'je 500 m', fmtPs(cfg.targetPace))}
     ${stepper('weekGoal', 'Wochenziel', 'Meter pro Woche', fmtKm(cfg.weekGoal))}
+    ${stepper('monthGoal', 'Monatsziel', 'Meter pro Monat', fmtKm(cfg.monthGoal))}
+    ${stepper('weekKcal', 'Kalorienziel', 'kcal pro Woche', fmtM(cfg.weekKcal))}
     ${stepper('maxHr', 'Maximaler Puls', 'für die Pulszonen', cfg.maxHr)}
+    <div class="set"><div class="l">Dein Name<small>Für Duelle mit Freunden</small></div><input class="txt-in" data-cfgtxt="name" maxlength="30" placeholder="z. B. Chris" value="${esc(cfg.name)}"></div>
+    <div class="sec-t">Takt-Klick</div>
+    ${sw('metro', 'Metronom', 'Hoher Klick beim Einsetzen, leiser Klick am Ende des Durchzugs – gibt dir den Rhythmus vor')}
+    ${stepper('metroSpm', 'Schlagzahl', 'Schläge pro Minute', cfg.metroSpm)}
+    <div class="set"><div class="l">Lautstärke<div class="chips" style="margin-top:8px">${[[1, 'Leise'], [2, 'Mittel'], [3, 'Laut']].map(([k, l]) => `<button class="chip ${cfg.metroVol === k ? 'on' : ''}" data-mv="${k}">${l}</button>`).join('')}</div></div></div>
+    <div class="sec-t">Erinnerungen</div>
+    ${sw('remOn', 'Trainings-Erinnerung', 'Nur an Tagen, an denen noch nicht gerudert wurde – mit der nächsten Plan-Einheit')}
+    ${cfg.remOn ? `<div class="chips" style="margin:0 0 6px">${DAYN.map((d, i) => `<button class="chip ${cfg.remDays & (1 << i) ? 'on' : ''}" data-rd="${i}">${d}</button>`).join('')}</div>${stepper('remMin', 'Uhrzeit', '', fmtMin(cfg.remMin))}` : ''}
+    ${sw('reviewOn', 'Wochenrückblick', 'Sonntags um 19 Uhr: Einheiten, Meter, Zeit, kcal und der Vergleich zur Vorwoche')}
+    <div class="set"><div class="l">Rückblick jetzt anzeigen</div><button class="btn" id="sRevTest">Testen</button></div>
     <div class="sec-t">Anzeige</div>
     <div class="set"><div class="l">Ausrichtung<small>Automatisch folgt der Drehsperre deines Handys</small></div></div>
     <div class="chips" style="margin:0 0 12px">${[['auto', 'Automatisch'], ['portrait', 'Hochformat'], ['landscape', 'Querformat']].map(([k, l]) => `<button class="chip ${cfg.orient === k ? 'on' : ''}" data-or="${k}">${l}</button>`).join('')}</div>
@@ -1265,12 +1460,14 @@ function hcInfo() {
   return 'Aktiv – in Samsung Health unter Einstellungen › Health Connect die Synchronisierung einschalten';
 }
 $('#settings').addEventListener('change', e => {
+  if (e.target.dataset.cfgtxt) { cfg[e.target.dataset.cfgtxt] = e.target.value.trim(); saveCfg(); return; }
   const k = e.target.dataset.cfg; if (!k) return;
   cfg[k] = e.target.checked; saveCfg();
   if (k === 'autoConnect' && cfg[k]) autoConnect();
   if (k === 'hc' && cfg[k]) hcEnable();
   if (k === 'voice' && cfg[k] && N && N.speak) say('Ansagen sind an.', true);
-  if (k === 'hc') renderSettings();
+  if (k === 'hc' || k === 'remOn') renderSettings();
+  if (['remOn', 'reviewOn'].includes(k)) pushReminders();
   renderLive(); renderCtrl();
 });
 $('#settings').addEventListener('click', e => {
@@ -1278,12 +1475,15 @@ $('#settings').addEventListener('click', e => {
   if (or) { cfg.orient = or.dataset.or; saveCfg(); if (N) N.setOrientation(cfg.orient); renderSettings(); return; }
   const ve = e.target.closest('[data-ve]'); if (ve) { cfg.voiceEvery = ve.dataset.ve; saveCfg(); return renderSettings(); }
   const vw = e.target.closest('[data-vw]'); if (vw) { const k = vw.dataset.vw; cfg.voiceWhat = cfg.voiceWhat.includes(k) ? cfg.voiceWhat.filter(x => x !== k) : cfg.voiceWhat.concat(k); saveCfg(); return renderSettings(); }
+  const mv = e.target.closest('[data-mv]'); if (mv) { cfg.metroVol = +mv.dataset.mv; saveCfg(); return renderSettings(); }
+  const rd = e.target.closest('[data-rd]'); if (rd) { cfg.remDays ^= 1 << +rd.dataset.rd; saveCfg(); pushReminders(); return renderSettings(); }
   const bg = e.target.closest('[data-big]'); if (bg) { cfg.big = bg.dataset.big; saveCfg(); renderLive(); return renderSettings(); }
   const st = e.target.closest('[data-st]');
-  if (st) { const k = st.dataset.st, [d, lo, hi] = STEP[k]; cfg[k] = Math.min(hi, Math.max(lo, cfg[k] + d * +st.dataset.dir)); saveCfg(); renderSettings(); renderLive(); return; }
+  if (st) { const k = st.dataset.st, [d, lo, hi] = STEP[k]; cfg[k] = Math.min(hi, Math.max(lo, cfg[k] + d * +st.dataset.dir)); saveCfg(); if (k === 'remMin' || k === 'weekGoal') pushReminders(); renderSettings(); renderLive(); return; }
   const id = e.target.id;
   if (id === 'sOpenScan') openScan();
   if (id === 'sRec') openRecorder();
+  if (id === 'sRevTest') { if (N && N.testReview) { if (!N.notifOk()) N.requestPerms(); N.testReview(); toast('Benachrichtigung gesendet'); } show('stats'); }
   if (id === 'sVoice') { if (!N || !N.speak) return toast('Ansagen nur in der App'); const v = cfg.voice; cfg.voice = true; say('500 Meter. Pace 2 Minuten 5. Schlagzahl 24. Puls 142.', true); cfg.voice = v; }
   if (id === 'sHcAll') hcSyncAll();
   if (id === 'sPerm') N.requestPerms();
@@ -1293,7 +1493,7 @@ $('#settings').addEventListener('click', e => {
   if (id === 'sWipe') confirmBox('Alle Einheiten löschen?', 'Exportiere sie vorher als CSV, falls du sie behalten willst.', 'Alles löschen', () => { sessions = []; saveSessions(); renderSettings(); renderStats(); toast('Alle Einheiten gelöscht'); });
   if (id === 'sUpd') checkUpdate(true);
   if (id === 'sNews') openNews(INTRO.concat(NEWS.filter(n => n.v === VER)), 'RuderWerk ' + VER);
-  if (id === 'sPriv') openSheet('Datenschutz', '<div class="ds"><p>RuderWerk speichert alle Trainingsdaten nur lokal auf deinem Handy. Es gibt kein Konto und keine Cloud.</p><h4>Bluetooth</h4><p>Die Erlaubnis „Geräte in der Nähe“ dient nur dazu, dein Rudergerät und deinen Pulsgurt zu finden und zu verbinden. Dein Standort wird nicht erfasst.</p><h4>Internet</h4><p>Die App fragt beim Start nur bei GitHub nach, ob eine neue Version von RuderWerk verfügbar ist.</p><h4>Feedback</h4><p>Feedback wird nur über den Messenger geteilt, den du selbst auswählst.</p></div>');
+  if (id === 'sPriv') openSheet('Datenschutz', '<div class="ds"><p>RuderWerk speichert alle Trainingsdaten nur lokal auf deinem Handy. Es gibt kein Konto und keine Cloud.</p><h4>Bluetooth</h4><p>Die Erlaubnis „Geräte in der Nähe“ dient nur dazu, dein Rudergerät und deinen Pulsgurt zu finden und zu verbinden. Dein Standort wird nicht erfasst.</p><h4>Internet</h4><p>Die App fragt beim Start bei GitHub nach, ob eine neue Version von RuderWerk verfügbar ist.</p><h4>Datenrekorder & Duelle</h4><p>Nur wenn ein Rudergerät mit unbekanntem Protokoll verbunden ist, werden dessen Rohdaten (Bluetooth-Pakete, Gerätename, Telefonmodell) automatisch hochgeladen – abschaltbar. Für ein Duell werden nur Meter je Sekunde, Dauer und der von dir gewählte Name gespeichert; sehen kann das nur, wer den Code kennt.</p><h4>Feedback</h4><p>Feedback wird nur über den Messenger geteilt, den du selbst auswählst.</p></div>');
   if (id === 'sInfo' && N) N.openAppInfo();
 });
 
@@ -1304,6 +1504,7 @@ const ART = {
   live: '<svg viewBox="0 0 120 120"><text x="60" y="58" text-anchor="middle" class="ft" style="font:200 30px Manrope">2:04</text><path class="m" d="M16 72H104"/><path d="M16 92l12-8 10 4 12-10 10 6 12-12 10 4 12-6" class="float"/><path class="a" d="M16 84H104" stroke-dasharray="3 4"/></svg>',
   chart: '<svg viewBox="0 0 120 120"><path class="m" d="M18 98H102"/><path d="M28 98V70M44 98V56M60 98V76M76 98V42"/><path class="a" d="M92 98V30"/><path class="m" d="M20 40q20-14 40-4t40-12"/></svg>',
   trophy: '<svg viewBox="0 0 120 120"><path d="M42 28h36v18a18 18 0 0 1-36 0z"/><path class="m" d="M42 34H30a10 10 0 0 0 12 16M78 34h12a10 10 0 0 1-12 16"/><path d="M60 64v14M46 92h28M50 92l4-14h12l4 14"/><circle class="fa pulse" cx="60" cy="42" r="4"/></svg>',
+  watch: '<svg viewBox="0 0 120 120"><rect class="m" x="44" y="14" width="32" height="18" rx="4"/><rect class="m" x="44" y="88" width="32" height="18" rx="4"/><circle cx="60" cy="60" r="28"/><text x="60" y="66" text-anchor="middle" class="ft" style="font:200 17px Manrope">142</text><circle class="fa pulse" cx="60" cy="44" r="3"/></svg>',
   cups: '<svg viewBox="0 0 120 120"><g class="float"><path d="M44 30h32v16a16 16 0 0 1-32 0z"/><path class="m" d="M44 35H34a9 9 0 0 0 10 14M76 35h10a9 9 0 0 1-10 14"/><path d="M60 62v12M48 88h24M52 88l3-14h10l3 14"/></g><circle class="fa pulse" cx="60" cy="42" r="4"/><path class="m" d="M18 104q10-6 20 0t20 0t20 0t20 0"/></svg>',
   int: '<svg viewBox="0 0 120 120"><path class="m" d="M14 96H106"/><path d="M20 96V60h14v36M44 96V60h14v36M68 96V60h14v36"/><path class="a" d="M92 96V60h14v36"/><path class="m" d="M34 78h10M58 78h10M82 78h10" stroke-dasharray="2 3"/><circle class="fa pulse" cx="99" cy="44" r="4"/></svg>',
   voice: '<svg viewBox="0 0 120 120"><path d="M30 50h14l18-14v48L44 70H30z"/><path class="a wave" d="M74 48a16 16 0 0 1 0 24"/><path class="m" d="M84 38a30 30 0 0 1 0 44"/></svg>',
@@ -1320,6 +1521,10 @@ const INTRO = [
   {art: 'nav', t: 'Feedback & Updates', p: 'Unten findest du Feedback und Einstellungen. Neue Versionen werden bei jedem Start gesucht und direkt in der App installiert. Ohne Gerät? Probier das Demo-Rudergerät in der Suche.'}
 ];
 const NEWS = [
+  {v: '1.3', art: 'radar', t: 'Automatischer Datenrekorder', p: 'Rudergeräte ohne FTMS: Die Rohdaten werden jetzt automatisch hochgeladen, niemand muss etwas teilen. Wer rudert, kann optional eintragen, was das Display zeigt.'},
+  {v: '1.3', art: 'cups', t: 'Duelle mit Freunden', p: 'Schick eine Einheit als Duell-Code. Deine Freunde rudern in RuderWerk gegen dein Boot, und die Bestenliste zeigt, wer vorn liegt.'},
+  {v: '1.3', art: 'watch', t: 'RuderWerk Uhr', p: 'Die neue App für die Galaxy Watch schickt den Puls ans Handy und zeigt Pace, Zeit, Meter und Hinweise am Handgelenk. Bei Intervallen vibriert sie.'},
+  {v: '1.3', art: 'chart', t: 'Ziele, Rückblick & Erinnerungen', p: 'Ringe für Wochen-, Kalorien- und Monatsziel, ein Wochenrückblick sonntags um 19 Uhr, Erinnerungen an deinen Trainingstagen und ein Takt-Klick für die richtige Schlagzahl.'},
   {v: '1.2', art: 'int', t: 'Intervalle', p: '8 × 500 m, 4 × 1.000 m, Pyramide, Tabata und dein eigenes Intervall. Pausen laufen automatisch, jede Wiederholung wird einzeln ausgewertet.'},
   {v: '1.2', art: 'cups', t: 'Spiele & Pokale', p: 'Geisterboot gegen deine Bestzeit, Regatta gegen Neckar, Rhein und Donau, Pace halten und Watt-Jagd. Dazu 43 Pokale, Level, Serien und die Rhein-Reise im neuen Bereich „Erfolge“.'},
   {v: '1.2', art: 'voice', t: 'Sprachansagen', p: 'Alle 500 m oder jede Minute sagt RuderWerk Pace, Schlagzahl oder Puls an. Dazu Countdown in den Pausen, „Noch 100 Meter“ und dein Ergebnis.'},
@@ -1361,7 +1566,7 @@ $('#newsClose').addEventListener('click', closeNews);
 /* ---------- Feedback ---------- */
 const FB = {
   type: ['Lob', 'Fehler', 'Idee / Wunsch', 'Design', 'Frage', 'Sonstiges'],
-  area: ['Gerätesuche', 'Verbindung', 'Datenrekorder', 'Live-Werte', 'Training', 'Intervalle', 'Spiele', 'Pokale/Level', 'Rhein-Reise', 'Trainingspläne', 'Sprachansagen', 'Samsung Health', 'Auswertung', 'Bestzeiten', 'Puls', 'Export/Import', 'Updates', 'Design', 'Sonstiges'],
+  area: ['Gerätesuche', 'Verbindung', 'Datenrekorder', 'Duelle', 'Uhr', 'Takt-Klick', 'Ziele', 'Erinnerungen', 'Wochenrückblick', 'Live-Werte', 'Training', 'Intervalle', 'Spiele', 'Pokale/Level', 'Rhein-Reise', 'Trainingspläne', 'Sprachansagen', 'Samsung Health', 'Auswertung', 'Bestzeiten', 'Puls', 'Export/Import', 'Updates', 'Design', 'Sonstiges'],
   quick: ['Ansage zu leise/laut', 'Samsung Health zeigt nichts', 'Mehr Spiele', 'Gerät wird nicht gefunden', 'Verbindung bricht ab', 'Werte stimmen nicht', 'Meter fehlen', 'Puls fehlt', 'Auto-Start/Pause klappt nicht', 'Mehr Trainingsprogramme', 'Intervalle gewünscht', 'Update klappt nicht', 'Gefällt mir sehr']
 };
 const fbSel = {type: 'Lob', area: new Set(), quick: new Set(), rate: 0};
@@ -1411,7 +1616,7 @@ async function checkUpdate(manual) {
   try {
     const r = await (await fetch('https://api.github.com/repos/' + UPD_REPO + '/releases/latest?t=' + Date.now())).json();
     const tag = String(r.tag_name || '').replace(/^v/i, '');
-    const asset = (r.assets || []).find(a => /\.apk$/.test(a.name));
+    const asset = (r.assets || []).find(a => /^ruderwerk-\d.*\.apk$/.test(a.name)) || (r.assets || []).find(a => /\.apk$/.test(a.name) && !/uhr/.test(a.name));
     LS.set('updLast', 'Zuletzt geprüft: ' + new Date().toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) + ' · neueste Version ' + (tag || '–'));
     if (view === 'set') renderSettings();
     if (!tag || !asset || vNum(tag) <= vNum(VER)) { if (manual) toast('RuderWerk ist aktuell'); return; }
@@ -1485,6 +1690,7 @@ window.onResume = () => {
 
 /* ---------- Start ---------- */
 if (N && N.setOrientation) N.setOrientation(cfg.orient);
+pushReminders();
 loadSessions(); renderModes(); renderConn(); renderCtrl(); renderLive();
 setTimeout(() => {
   $('#splash').classList.add('out'); setTimeout(() => $('#splash').remove(), 500);

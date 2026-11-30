@@ -44,6 +44,8 @@ public class Ble {
 
     static final UUID FTMS = u16(0x1826), ROWER = u16(0x2AD1), HRS = u16(0x180D), HRM = u16(0x2A37),
             CCCD = u16(0x2902), BAS = u16(0x180F), BAT = u16(0x2A19),
+            DISP_SVC = UUID.fromString("52570001-7275-6465-7277-65726b000001"),
+            DISP_CHR = UUID.fromString("52570002-7275-6465-7277-65726b000001"),
             DIS = u16(0x180A), MANU = u16(0x2A29), MODEL = u16(0x2A24), FW = u16(0x2A26);
     static final UUID C2_DISC = c2(0x0000), C2_SVC = c2(0x0030), C2_GEN = c2(0x0031), C2_ADD1 = c2(0x0032),
             C2_ADD2 = c2(0x0033), C2_STROKE = c2(0x0035), C2_STROKE2 = c2(0x0036);
@@ -167,6 +169,11 @@ public class Ble {
         if (k != null) k.close(true);
     }
 
+    void watch(String text) {
+        Link k = links.get("hr");
+        if (k != null) k.write(text);
+    }
+
     void closeAll() {
         stopScan();
         for (Link k : links.values()) k.close(false);
@@ -197,6 +204,18 @@ public class Ble {
         String proto = "";
         /** Warteschlange: BluetoothGattDescriptor = Benachrichtigung einschalten, BluetoothGattCharacteristic = lesen. */
         final ArrayDeque<Object> q = new ArrayDeque<>();
+        BluetoothGattCharacteristic disp;
+
+        @SuppressWarnings("deprecation")
+        void write(String text) {
+            if (g == null || disp == null || !q.isEmpty()) return;
+            byte[] v = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (v.length > 180) v = java.util.Arrays.copyOf(v, 180);
+            try {
+                if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(disp, v, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
+                else { disp.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE); disp.setValue(v); g.writeCharacteristic(disp); }
+            } catch (Exception ignored) {}
+        }
 
         Link(String role, String addr, String name) { this.role = role; this.addr = addr; this.name = name; }
 
@@ -234,6 +253,7 @@ public class Ble {
                 state("discover");
                 h.post(() -> {
                     try { gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); } catch (Exception ignored) {}
+                    if ("hr".equals(role)) { try { if (gatt.requestMtu(185)) return; } catch (Exception ignored) {} }
                     try { gatt.discoverServices(); } catch (Exception ignored) {}
                 });
             } else if (ns == BluetoothProfile.STATE_DISCONNECTED) {
@@ -255,6 +275,8 @@ public class Ble {
             q.clear();
             if ("hr".equals(role)) {
                 if (sub(gatt, HRS, HRM)) proto = "hr";
+                BluetoothGattService ds = gatt.getService(DISP_SVC);
+                if (ds != null) { disp = ds.getCharacteristic(DISP_CHR); if (disp != null) proto = "watch"; }
             } else {
                 if (gatt.getService(C2_SVC) != null) {
                     proto = "c2";
@@ -338,6 +360,11 @@ public class Ble {
                 if (Build.VERSION.SDK_INT >= 33) gatt.writeDescriptor(d, v);
                 else { d.setValue(v); gatt.writeDescriptor(d); }
             } catch (Exception e) { next(gatt); }
+        }
+
+        @Override
+        public void onMtuChanged(BluetoothGatt gatt, int mtu, int status) {
+            if ("hr".equals(role)) h.post(() -> { try { gatt.discoverServices(); } catch (Exception ignored) {} });
         }
 
         @Override

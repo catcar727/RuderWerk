@@ -99,6 +99,7 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(true);
         s.setTextZoom(100);
+        s.setMediaPlaybackRequiresUserGesture(false);
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -113,6 +114,7 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView v, String url) {
                 ready = true;
                 pushInsets(v.getRootWindowInsets());
+                openFrom(getIntent());
             }
         });
         web.addJavascriptInterface(new Bridge(), "N");
@@ -126,6 +128,18 @@ public class MainActivity extends Activity {
                         @Override public void onBackInvoked() { handleBack(); }
                     });
         }
+    }
+
+    private void openFrom(Intent i) {
+        if (i == null) return;
+        String o = i.getStringExtra("open");
+        if (o != null) { i.removeExtra("open"); js("window.onOpen&&onOpen(" + q(o) + ")"); }
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (ready) openFrom(i);
     }
 
     private void pushInsets(WindowInsets ins) {
@@ -336,6 +350,23 @@ public class MainActivity extends Activity {
                     : "landscape".equals(o) ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
                     : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER));
         }
+
+        // ---- Uhr: Live-Werte anzeigen
+        @JavascriptInterface public void watchSend(String text) { h.post(() -> ble.watch(text)); }
+
+        // ---- Erinnerungen & Wochenrückblick
+        @JavascriptInterface public void setReminders(String json) {
+            try {
+                JSONObject o = new JSONObject(json);
+                Reminders.prefs(MainActivity.this).edit()
+                        .putBoolean("trainOn", o.optBoolean("trainOn")).putInt("days", o.optInt("days"))
+                        .putInt("min", o.optInt("min", 1080)).putString("text", o.optString("text"))
+                        .putBoolean("reviewOn", o.optBoolean("reviewOn", true)).putInt("weekGoal", o.optInt("weekGoal")).apply();
+                Reminders.schedule(MainActivity.this);
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface public void testReview() { Reminders.review(MainActivity.this); }
 
         // ---- Sprachansagen
         @JavascriptInterface public void speak(String text, boolean flush) { h.post(() -> speakNow(text, flush)); }
