@@ -11,7 +11,7 @@ const LS = {
 };
 const cfg = Object.assign({
   autoConnect: true, autoStart: true, autoPause: true, keepOn: true, vibrate: true, ghost: true,
-  targetPace: 135, weekGoal: 20000, maxHr: 185, autoUpdate: true, lastRower: null, lastHr: null, mode: 'free'
+  targetPace: 135, weekGoal: 20000, maxHr: 185, autoUpdate: true, lastRower: null, lastHr: null, mode: 'free', orient: 'auto', focus: true
 }, LS.get('cfg', {}));
 const saveCfg = () => LS.set('cfg', cfg);
 let toastT;
@@ -99,6 +99,7 @@ const modeOf = id => MODES.find(m => m.id === id) || MODES[0];
 // run.st: idle | run | pause
 let run = {st: 'idle'};
 let prev = null; // letzte Rohwerte für Zuwächse
+let autoBlock = false, idleStill = 0; // nach Trainingsende erst neu automatisch starten, wenn kurz Ruhe war
 
 function newRun() {
   run = {st: 'idle', t: 0, d: 0, strokes: 0, kcal: 0, kcalDev: null, samples: [], tAcc: 0, startAt: 0, lastTick: 0, still: 0, auto: false, mode: cfg.mode, hrs: [], pows: [], spms: []};
@@ -117,7 +118,8 @@ function feed() {
     let dk = cur.kcal != null && prev.kcal != null ? cur.kcal - prev.kcal : 0;
     if (dk < 0 || dk > 20) dk = 0;
     const moving = dd > 0 || ds > 0;
-    if (run.st === 'idle' && moving && cfg.autoStart && conn.rower.s === 'on') startRun(true);
+    if (moving) idleStill = 0;
+    if (run.st === 'idle' && moving && cfg.autoStart && !autoBlock && conn.rower.s === 'on') startRun(true);
     if (run.st === 'pause' && run.auto && moving) resumeRun();
     if (run.st === 'run') {
       run.d += dd; run.strokes += ds;
@@ -130,6 +132,7 @@ function feed() {
 
 function startRun(auto) {
   if (run.st === 'run') return;
+  autoBlock = false;
   if (run.st === 'idle') { newRun(); run.startAt = Date.now(); }
   run.st = 'run'; run.auto = false; run.lastTick = performance.now(); run.still = 0;
   if (cfg.keepOn && N) N.keepScreen(true);
@@ -142,7 +145,7 @@ function resumeRun() { if (run.st !== 'pause') return; run.st = 'run'; run.auto 
 
 function finishRun() {
   if (run.st === 'idle') return;
-  const r = run; r.st = 'idle';
+  const r = run; r.st = 'idle'; autoBlock = true; idleStill = 0;
   if (N) N.keepScreen(false);
   renderCtrl();
   if (r.t < 20 && r.d < 50) { newRun(); toast('Zu kurz – nicht gespeichert'); renderLive(); return; }
@@ -171,6 +174,7 @@ function buildSession(r) {
 setInterval(() => {
   const now = performance.now();
   if (Date.now() - lastDataAt > 4000 && live.spm) { live.spm = 0; live.pace = 0; live.power = 0; }
+  if (run.st === 'idle' && autoBlock) { idleStill += .25; if (idleStill > 5) autoBlock = false; }
   if (run.st === 'run') {
     const dt = Math.min(2, (now - run.lastTick) / 1000); run.lastTick = now;
     run.t += dt; run.tAcc += dt; run.still += dt;
@@ -238,6 +242,7 @@ function renderRowState() {
   let t;
   if (run.st === 'run') t = 'Training läuft' + (cfg.autoPause ? ' · Auto-Pause an' : '');
   else if (run.st === 'pause') t = run.auto ? 'Auto-Pause – einfach weiterrudern' : 'Pausiert';
+  else if (conn.rower.s === 'on' && autoBlock && cfg.autoStart) t = 'Gespeichert – kurz Ruhe, dann startet das nächste Training automatisch.';
   else if (conn.rower.s === 'on') t = cfg.autoStart ? 'Bereit – losrudern startet das Training automatisch.' : 'Bereit – tippe auf Start.';
   else if (['connecting', 'discover', 'reconnect'].includes(conn.rower.s)) t = 'Verbinde mit ' + (conn.rower.n || 'Rudergerät') + ' …';
   else t = 'Verbinde dein Rudergerät oben rechts, um zu starten.';
@@ -245,6 +250,8 @@ function renderRowState() {
 }
 
 function renderCtrl() {
+  document.body.classList.toggle('rowing', run.st !== 'idle');
+  document.body.classList.toggle('focus', !!cfg.focus);
   const b = $('#btnStart'), s = $('#btnStop');
   s.hidden = run.st === 'idle';
   b.classList.toggle('pause', run.st === 'run');
@@ -627,6 +634,10 @@ function renderSettings() {
     ${stepper('targetPace', 'Zielpace', 'je 500 m', fmtPs(cfg.targetPace))}
     ${stepper('weekGoal', 'Wochenziel', 'Meter pro Woche', fmtKm(cfg.weekGoal))}
     ${stepper('maxHr', 'Maximaler Puls', 'für die Pulszonen', cfg.maxHr)}
+    <div class="sec-t">Anzeige</div>
+    <div class="set"><div class="l">Ausrichtung<small>Automatisch folgt der Drehsperre deines Handys</small></div></div>
+    <div class="chips" style="margin:0 0 12px">${[['auto', 'Automatisch'], ['portrait', 'Hochformat'], ['landscape', 'Querformat']].map(([k, l]) => `<button class="chip ${cfg.orient === k ? 'on' : ''}" data-or="${k}">${l}</button>`).join('')}</div>
+    ${sw('focus', 'Fokus im Querformat', 'Untere Leiste während des Trainings ausblenden')}
     ${sw('keepOn', 'Bildschirm anlassen', 'Während des Trainings')}
     ${sw('vibrate', 'Vibration', 'Bei Start und Ziel')}
     <div class="sec-t">Daten</div>
@@ -646,9 +657,11 @@ $('#settings').addEventListener('change', e => {
   const k = e.target.dataset.cfg; if (!k) return;
   cfg[k] = e.target.checked; saveCfg();
   if (k === 'autoConnect' && cfg[k]) autoConnect();
-  renderLive();
+  renderLive(); renderCtrl();
 });
 $('#settings').addEventListener('click', e => {
+  const or = e.target.closest('[data-or]');
+  if (or) { cfg.orient = or.dataset.or; saveCfg(); if (N) N.setOrientation(cfg.orient); renderSettings(); return; }
   const st = e.target.closest('[data-st]');
   if (st) { const k = st.dataset.st, [d, lo, hi] = STEP[k]; cfg[k] = Math.min(hi, Math.max(lo, cfg[k] + d * +st.dataset.dir)); saveCfg(); renderSettings(); renderLive(); return; }
   const id = e.target.id;
@@ -671,6 +684,7 @@ const ART = {
   live: '<svg viewBox="0 0 120 120"><text x="60" y="58" text-anchor="middle" class="ft" style="font:200 30px Manrope">2:04</text><path class="m" d="M16 72H104"/><path d="M16 92l12-8 10 4 12-10 10 6 12-12 10 4 12-6" class="float"/><path class="a" d="M16 84H104" stroke-dasharray="3 4"/></svg>',
   chart: '<svg viewBox="0 0 120 120"><path class="m" d="M18 98H102"/><path d="M28 98V70M44 98V56M60 98V76M76 98V42"/><path class="a" d="M92 98V30"/><path class="m" d="M20 40q20-14 40-4t40-12"/></svg>',
   trophy: '<svg viewBox="0 0 120 120"><path d="M42 28h36v18a18 18 0 0 1-36 0z"/><path class="m" d="M42 34H30a10 10 0 0 0 12 16M78 34h12a10 10 0 0 1-12 16"/><path d="M60 64v14M46 92h28M50 92l4-14h12l4 14"/><circle class="fa pulse" cx="60" cy="42" r="4"/></svg>',
+  turn: '<svg viewBox="0 0 120 120"><rect class="m" x="40" y="18" width="40" height="66" rx="7"/><g class="float"><rect x="22" y="46" width="76" height="44" rx="7"/><path class="a" d="M34 76q14-6 26 0t26 0"/></g><path class="m" d="M92 30a26 26 0 0 1 4 18l-5-4"/></svg>',
   nav: '<svg viewBox="0 0 120 120"><rect class="m" x="26" y="14" width="68" height="92" rx="10"/><path class="m" d="M26 88H94"/><circle class="ft" cx="40" cy="97" r="2"/><circle class="fm" cx="53" cy="97" r="2"/><circle class="fm" cx="67" cy="97" r="2"/><circle class="fa pulse" cx="80" cy="97" r="2.4"/><path d="M38 34h44M38 46h30M38 58h38"/></svg>'
 };
 const INTRO = [
@@ -682,6 +696,7 @@ const INTRO = [
   {art: 'nav', t: 'Feedback & Updates', p: 'Unten findest du Feedback und Einstellungen. Neue Versionen werden bei jedem Start gesucht und direkt in der App installiert. Ohne Gerät? Probier das Demo-Rudergerät in der Suche.'}
 ];
 const NEWS = [
+  {v: '1.1', art: 'turn', t: 'Querformat', p: 'Dreh das Handy: Im Querformat steht die Pace groß links, alle Werte und die Kurve rechts. Während des Trainings blendet sich die untere Leiste aus. In den Einstellungen wählst du Automatisch, Hochformat oder Querformat.'},
   {v: '1.0', art: 'boat', t: 'Erste Version', p: 'Bluetooth-Suche, Live-Training mit Zielpace, automatischer Start und Pause, Auswertung mit Bestzeiten, Splits und Pulszonen, CSV-Export und -Import.'}
 ];
 const vNum = v => String(v || '0').split('.').reduce((a, x, i) => a + (+x || 0) / Math.pow(100, i), 0);
@@ -697,7 +712,7 @@ function maybeShowNews(done) {
 function openNews(list, kicker, done) {
   newsList = list; newsIdx = 0; newsDone = done || null;
   $('#newsKicker').textContent = kicker || 'Neuigkeiten';
-  $('#newsTrack').innerHTML = list.map(n => `<div class="slide"><div class="art">${ART[n.art] || ''}</div><div class="tag">${n.v ? 'Version ' + n.v : 'RuderWerk'}</div><h3>${n.t}</h3><p>${n.p}</p></div>`).join('');
+  $('#newsTrack').innerHTML = list.map(n => `<div class="slide"><div class="art">${ART[n.art] || ''}</div><div class="txt"><div class="tag">${n.v ? 'Version ' + n.v : 'RuderWerk'}</div><h3>${n.t}</h3><p>${n.p}</p></div></div>`).join('');
   $('#newsDots').innerHTML = list.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('');
   $('#news').hidden = false; $('#newsTrack').scrollLeft = 0; newsMark(0);
 }
@@ -840,6 +855,7 @@ window.onResume = () => {
 };
 
 /* ---------- Start ---------- */
+if (N && N.setOrientation) N.setOrientation(cfg.orient);
 loadSessions(); renderModes(); renderConn(); renderCtrl(); renderLive();
 setTimeout(() => {
   $('#splash').classList.add('out'); setTimeout(() => $('#splash').remove(), 500);

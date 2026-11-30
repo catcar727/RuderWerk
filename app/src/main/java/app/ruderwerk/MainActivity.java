@@ -102,8 +102,10 @@ public class MainActivity extends Activity {
         android.graphics.Insets i = ins.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
         android.graphics.Insets ime = ins.getInsets(WindowInsets.Type.ime());
         int top = i.top, bot = Math.max(i.bottom, ime.bottom);
-        js("document.documentElement.style.setProperty('--sat','" + Math.round(top / d) + "px');"
-                + "document.documentElement.style.setProperty('--sab','" + Math.round(bot / d) + "px')");
+        js("var r=document.documentElement.style;r.setProperty('--sat','" + Math.round(top / d) + "px');"
+                + "r.setProperty('--sab','" + Math.round(bot / d) + "px');"
+                + "r.setProperty('--sal','" + Math.round(i.left / d) + "px');"
+                + "r.setProperty('--sar','" + Math.round(i.right / d) + "px')");
     }
 
     private void js(final String code) {
@@ -215,6 +217,13 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void stopScan() { h.post(() -> ble.stopScan()); }
         @JavascriptInterface public void connect(String addr, String role, String name) { h.post(() -> ble.connect(addr, role, name)); }
         @JavascriptInterface public void disconnect(String role) { h.post(() -> ble.disconnect(role)); }
+
+        // ---- Ausrichtung: auto | portrait | landscape
+        @JavascriptInterface public void setOrientation(String o) {
+            h.post(() -> setRequestedOrientation("portrait".equals(o) ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                    : "landscape".equals(o) ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+                    : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER));
+        }
 
         // ---- Bildschirm, Vibration
         @JavascriptInterface public void keepScreen(boolean on) {
