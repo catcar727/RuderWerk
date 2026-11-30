@@ -21,6 +21,7 @@ import android.os.VibrationEffect;
 import android.os.VibratorManager;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.util.Base64;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -443,6 +444,39 @@ public class MainActivity extends Activity {
             i.putExtra(Intent.EXTRA_SUBJECT, title);
             i.putExtra(Intent.EXTRA_TEXT, text);
             startActivity(Intent.createChooser(i, title));
+        }
+
+        /** Legt ein PNG unter Bilder/RuderWerk ab und gibt die Uri zurück (null bei Fehler). */
+        private Uri storeImage(String name, String b64) {
+            try {
+                byte[] data = Base64.decode(b64, Base64.DEFAULT);
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, "image/png");
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/RuderWerk");
+                ContentResolver cr = getContentResolver();
+                Uri u = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                if (u == null) return null;
+                try (OutputStream o = cr.openOutputStream(u)) { o.write(data); }
+                return u;
+            } catch (Exception e) { return null; }
+        }
+
+        @JavascriptInterface public String saveImage(String name, String b64) {
+            return storeImage(name, b64) != null ? "Bilder/RuderWerk" : "";
+        }
+
+        @JavascriptInterface public void shareImage(String name, String b64, String title) {
+            final Uri u = storeImage(name, b64);
+            if (u == null) return;
+            h.post(() -> {
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("image/png");
+                i.putExtra(Intent.EXTRA_STREAM, u);
+                i.putExtra(Intent.EXTRA_TEXT, title);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try { startActivity(Intent.createChooser(i, title)); } catch (Exception ignored) {}
+            });
         }
 
         @JavascriptInterface public void openUrl(String u) { openUrlNow(u); }

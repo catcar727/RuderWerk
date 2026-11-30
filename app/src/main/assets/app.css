@@ -467,3 +467,11 @@ body.racing .spark-wrap{display:none}
 .txt-in{max-width:150px;text-align:right}
 .duel-in input:focus,.txt-in:focus{border-bottom-color:var(--tx)}
 @media (orientation:landscape){.grs{max-width:560px}}
+
+/* Erfolge teilen */
+.shcv{display:block;width:auto;max-width:100%;max-height:44vh;margin:0 auto 6px;border-radius:14px;border:1px solid var(--line2);background:#000}
+.shbgs{display:flex;gap:10px;overflow-x:auto;padding:2px 0 6px}
+.shbg{flex:none;width:72px;text-align:center;color:var(--mu);font-size:11px;background:none;border:0;padding:0}
+.shbg canvas{display:block;width:72px;height:90px;border-radius:10px;border:1px solid var(--line2);margin-bottom:4px}
+.shbg.on{color:var(--tx)}.shbg.on canvas{border-color:var(--warm)}
+.nt .btn{padding:6px 12px;font-size:12px}

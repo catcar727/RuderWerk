@@ -947,7 +947,7 @@ function detailExtra(s) {
     h += `<div class="gcard ${g.type === 'ghost' && g.won || g.type === 'regatta' && g.place === 1 ? 'win' : ''}">${cupSvg(g.type === 'regatta' ? ['#d4af37', '#c9c9c9', '#b0835a', '#555'][g.place - 1] : '#d4af37', g.type === 'ghost' && !g.won || g.type === 'regatta' && g.place === 4)}<div>${body}</div></div>`;
   }
   const nt = s.newTrophies || [];
-  if (nt.length || (s.newStations || []).length || s.planDone) h += `<div class="sec"><h2>Neu erreicht</h2>${nt.map(id => { const t = trophyById(id); return `<div class="nt">${cupSvg(TIER[t.t].c)}<div><b>${t.n}</b><small>${t.d} · ${TIER[t.t].n} · +${TIER[t.t].xp} XP</small></div></div>`; }).join('')}${(s.newStations || []).map(n => `<div class="best"><div class="l">Rhein-Reise<small>${esc(n)} erreicht</small></div></div>`).join('')}${s.planDone ? `<div class="best"><div class="l">Trainingsplan geschafft<small>${esc(s.planDone)}</small></div></div>` : ''}</div>`;
+  if (nt.length || (s.newStations || []).length || s.planDone) h += `<div class="sec"><h2>Neu erreicht</h2>${nt.map(id => { const t = trophyById(id); return `<div class="nt">${cupSvg(TIER[t.t].c)}<div style="flex:1"><b>${t.n}</b><small>${t.d} · ${TIER[t.t].n} · +${TIER[t.t].xp} XP</small></div><button class="btn" data-sharecup="${id}">Teilen</button></div>`; }).join('')}${(s.newStations || []).map(n => `<div class="best"><div class="l">Rhein-Reise<small>${esc(n)} erreicht</small></div></div>`).join('')}${s.planDone ? `<div class="best"><div class="l">Trainingsplan geschafft<small>${esc(s.planDone)}</small></div></div>` : ''}</div>`;
   if (s.reps && s.reps.length) {
     const ps = s.reps.filter(x => x.pace).map(x => x.pace), fast = Math.min(...ps);
     h += `<div class="sec"><h2>Intervalle <span class="muted">${s.reps.length} Wiederholungen</span></h2><table class="tbl"><tr><th>#</th><th>Strecke</th><th>Zeit</th><th>Pace</th><th>s/min</th><th>Watt</th>${s.hr ? '<th>Puls</th>' : ''}</tr>${s.reps.map((x, i) => `<tr class="${x.pace === fast ? 'fast' : ''}"><td>${i + 1}</td><td>${fmtM(x.d)} m</td><td>${fmtT(x.t)}</td><td>${fmtPs(x.pace)}</td><td>${x.spm || '–'}</td><td>${x.pw || '–'}</td>${s.hr ? `<td>${x.hr || '–'}</td>` : ''}</tr>`).join('')}</table></div>`;
@@ -1081,7 +1081,7 @@ const cupSvg = (c, locked) => `<svg viewBox="0 0 40 40" class="cup ${locked ? 'l
 function renderGoals() {
   const tr = trophyState(), L = levelInfo(tr), st = curStreaks(), km = totalKm();
   $('#lvl').innerHTML = `<div class="lv"><div class="lv-n"><small>Level</small>${L.lvl}</div><div class="lv-r"><b>${L.title}</b><div class="goal-bar"><i style="width:${(L.xp - L.lo) / (L.hi - L.lo) * 100}%"></i></div><small>${fmtM(L.xp)} XP · noch ${fmtM(L.hi - L.xp)} bis Level ${L.lvl + 1}</small></div></div>
-    <div class="stats"><div>${st.ds}<small>Tage in Folge</small></div><div>${st.ws}<small>Wochen Ziel in Folge</small></div><div>${tr.length}/${TROPHIES.length}<small>Pokale</small></div></div>`;
+    <div class="stats"><div>${st.ds}<small>Tage in Folge</small></div><div>${st.ws}<small>Wochen Ziel in Folge</small></div><div>${tr.length}/${TROPHIES.length}<small>Pokale</small></div></div><button class="btn wide" id="lvlShare">Erfolge teilen</button>`;
   // Rhein-Reise
   const lap = Math.floor(km / 1032), pos = km - lap * 1032;
   const nx = STATIONS.find(s => s[0] > pos) || STATIONS[STATIONS.length - 1], pv = STATIONS.filter(s => s[0] <= pos).pop();
@@ -1103,7 +1103,7 @@ function rhY(x) { // folgt der Flusslinie im SVG
 }
 $('#v-goals').addEventListener('click', e => {
   const c = e.target.closest('[data-cup]');
-  if (c) { const t = trophyById(c.dataset.cup), g = trophyState().find(x => x.id === t.id); return openSheet(t.n, `<div class="cupbig">${cupSvg(TIER[t.t].c, !g)}</div><p style="text-align:center">${t.d}<br><span class="muted">${TIER[t.t].n} · ${TIER[t.t].xp} XP</span><br>${g ? 'Erreicht am ' + dDate(g.at) : '<span class="muted">Noch nicht erreicht</span>'}</p>${g && g.sid ? `<button class="btn wide" data-opensess="${g.sid}">Zur Einheit</button>` : ''}`); }
+  if (c) { const t = trophyById(c.dataset.cup), g = trophyState().find(x => x.id === t.id); return openSheet(t.n, `<div class="cupbig">${cupSvg(TIER[t.t].c, !g)}</div><p style="text-align:center">${t.d}<br><span class="muted">${TIER[t.t].n} · ${TIER[t.t].xp} XP</span><br>${g ? 'Erreicht am ' + dDate(g.at) : '<span class="muted">Noch nicht erreicht</span>'}</p>${g ? `<button class="btn solid wide" data-sharecup="${t.id}">Pokal teilen</button>` : ''}${g && g.sid ? `<button class="btn wide" data-opensess="${g.sid}">Zur Einheit</button>` : ''}`); }
   const pl = e.target.closest('[data-play]'); if (pl) { setProg({kind: 'game', id: pl.dataset.play}); show('row'); return toast(GAMES[pl.dataset.play].name + ' gewählt'); }
   const ps = e.target.closest('[data-pstart]');
   if (ps) { const go = () => { cfg.plan = {id: ps.dataset.pstart, start: Date.now(), done: {}}; saveCfg(); setProg({kind: 'plan'}); renderGoals(); toast('Plan gestartet – die nächste Einheit ist geladen'); }; return cfg.plan ? confirmBox('Plan wechseln?', 'Der Fortschritt im aktuellen Plan geht verloren.', 'Wechseln', go) : go(); }
@@ -1123,6 +1123,146 @@ function renderPlans() {
   h += PLANS.filter(x => !p || x.id !== p.id).map(x => `<div class="best"><div class="l">${x.name}<small>${x.sub}${(cfg.planDone || []).some(d => d.id === x.id) ? ' · <span style="color:var(--warm)">abgeschlossen</span>' : ''}</small></div><button class="btn" data-pstart="${x.id}">Starten</button></div>`).join('');
   $('#plans').innerHTML = h;
 }
+
+/* ---------- Erfolge teilen: Bild mit Pokal oder Level auf Themen-Hintergrund (wie TourWerk) ---------- */
+const SBG = ['Morgensee', 'Rhein', 'Abendrot', 'Nacht', 'Regatta', 'Gold'];
+const SH = {kind: 'cup', id: null, bg: 0, fmt: 0};
+const SFONT = "'Manrope',system-ui,sans-serif";
+function sRnd(a) { a = (a | 0) || 1; return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function sHills(c, W, H, y0, amp, col, r) {
+  const p = [0, 1, 2].map(() => r() * 6.28), f = [1.2, 2.7, 5.3].map(x => x * (.8 + r() * .4));
+  c.beginPath(); c.moveTo(0, H);
+  for (let x = 0; x <= W; x += 6) { const u = x / W; let y = y0; [1, .45, .18].forEach((a, i) => { y += Math.sin(u * f[i] * 3.14 + p[i]) * amp * a; }); c.lineTo(x, y); }
+  c.lineTo(W, H); c.closePath(); c.fillStyle = col; c.fill();
+}
+function sWaves(c, W, y0, y1, col, n, r) { // feine Wellenlinien auf dem Wasser
+  c.strokeStyle = col; c.lineWidth = Math.max(1, W / 540);
+  for (let k = 0; k < n; k++) { const y = y0 + (y1 - y0) * Math.pow(r(), .7), x = r() * W, w = W * (.04 + r() * .12) * (.4 + (y - y0) / (y1 - y0)); c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + w / 2, y - W / 400, x + w, y); c.stroke(); }
+}
+function shareBg(c, W, H, i, seed) {
+  const r = sRnd(seed + i * 97), lg = (st, x1, y1) => { const g = c.createLinearGradient(0, 0, x1 || 0, y1 == null ? H : y1); st.forEach(q => g.addColorStop(q[0], q[1])); c.fillStyle = g; c.fillRect(0, 0, W, H); };
+  const hz = H * .58;
+  if (i === 0) { // Morgensee: ruhiger See im Morgenlicht mit Spiegelung
+    lg([[0, '#0e1a2b'], [.42, '#5b7fa6'], [.58, '#e9d6b8'], [.6, '#8fa9c4'], [1, '#17283b']]);
+    sHills(c, W, hz, hz - H * .05, H * .025, '#40566f', r); sHills(c, W, hz, hz - H * .02, H * .015, '#2b3d52', r);
+    c.save(); c.globalAlpha = .35; c.fillStyle = '#f3e3c6'; c.fillRect(W * .35, hz, W * .3, H * .006); c.restore();
+    sWaves(c, W, hz + H * .01, H, 'rgba(255,255,255,.18)', 90, r);
+  } else if (i === 1) { // Rhein: Fluss schlängelt sich durch Hügel
+    lg([[0, '#0f1d17'], [.4, '#5c7f73'], [.55, '#c8d6c4']]);
+    ['#4f6d5b', '#3a5446', '#283d31', '#18271f'].forEach((col, k) => sHills(c, W, H, H * (.48 + k * .1), H * .05, col, r));
+    c.beginPath(); c.moveTo(W * .44, H * .5);
+    c.bezierCurveTo(W * .7, H * .62, W * .1, H * .74, W * .45, H * 1.02); c.lineTo(W * .95, H * 1.02);
+    c.bezierCurveTo(W * .45, H * .76, W * .95, H * .62, W * .5, H * .5); c.closePath();
+    const g = c.createLinearGradient(0, H * .5, 0, H); g.addColorStop(0, '#a9c3cf'); g.addColorStop(1, '#3f6577'); c.fillStyle = g; c.fill();
+  } else if (i === 2) { // Abendrot: Sonne versinkt im Wasser
+    lg([[0, '#120f1d'], [.35, '#4b2740'], [.55, '#e07a3f'], [.6, '#f7c27a'], [.61, '#a64f35'], [1, '#1b1016']]);
+    const sx = W * (r() < .5 ? .18 + r() * .1 : .72 + r() * .1); c.save(); c.beginPath(); c.rect(0, 0, W, hz + H * .02); c.clip();
+    c.beginPath(); c.arc(sx, hz + H * .015, W * .12, 0, 7); c.fillStyle = 'rgba(255,224,170,.95)'; c.fill(); c.restore();
+    c.fillStyle = 'rgba(255,200,130,.45)'; for (let k = 0; k < 14; k++) { const y = hz + H * .03 + k * H * .022, w = W * (.2 - k * .011) * (.7 + r() * .5); c.fillRect(sx - w / 2, y, w, H * .005); }
+    sWaves(c, W, hz + H * .02, H, 'rgba(255,170,110,.16)', 70, r);
+  } else if (i === 3) { // Nacht: Sterne, Mond und Spiegelung
+    lg([[0, '#03050c'], [.58, '#121a33'], [.6, '#0a0f1f'], [1, '#020308']]);
+    for (let k = 0; k < 160; k++) { c.globalAlpha = .25 + r() * .7; c.fillStyle = '#fff'; c.fillRect(r() * W, r() * hz * .95, 1.5 + r() * 2.2 * W / 1080, 1.5 + r() * 2.2 * W / 1080); } c.globalAlpha = 1;
+    const mx = W * (.62 + r() * .2), my = H * .2; c.beginPath(); c.arc(mx, my, W * .06, 0, 7); c.fillStyle = '#f1ecd9'; c.fill();
+    c.beginPath(); c.arc(mx + W * .025, my - W * .012, W * .055, 0, 7); c.fillStyle = '#0b1124'; c.fill();
+    sHills(c, W, hz, hz - H * .012, H * .01, '#060a16', r);
+    c.fillStyle = 'rgba(241,236,217,.35)'; for (let k = 0; k < 12; k++) { const w = W * (.06 - k * .003) * (.6 + r() * .8); c.fillRect(mx - w / 2, hz + H * .02 + k * H * .025, w, H * .004); }
+  } else if (i === 4) { // Regatta: Blick von oben auf die Bahnen mit Bojen
+    lg([[0, '#0d3a4f'], [1, '#062231']], W, H);
+    sWaves(c, W, 0, H, 'rgba(255,255,255,.07)', 160, r);
+    [[.07, .85], [.93, .85], [.3, .28], [.7, .28]].forEach(([lx, al]) => { c.globalAlpha = al; for (let y = H * .02; y < H; y += H * .035) { c.beginPath(); c.arc(lx * W, y, W * .007, 0, 7); c.fillStyle = (Math.round(y / (H * .035)) % 6) ? '#f2f2f2' : '#e5674f'; c.fill(); } }); c.globalAlpha = 1;
+  } else { // Gold: Ruhepol-Look mit Ringen
+    c.fillStyle = '#000'; c.fillRect(0, 0, W, H);
+    const cx = W * .5, cy = H * .42, g = c.createRadialGradient(cx, cy, 0, cx, cy, W * .8); g.addColorStop(0, 'rgba(212,175,55,.22)'); g.addColorStop(1, 'rgba(212,175,55,0)'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+    c.strokeStyle = 'rgba(212,175,55,.32)'; c.lineWidth = Math.max(1, W / 540);
+    for (let k = 1; k <= 7; k++) { c.beginPath(); c.arc(cx, cy, W * (.12 + k * .085), 0, 7); c.globalAlpha = 1 - k * .12; c.stroke(); } c.globalAlpha = 1;
+  }
+}
+/** Pokal aus dem App-Symbol (40er-Raster) auf die Leinwand zeichnen. */
+function sCup(c, x, y, s, col) {
+  c.save(); c.translate(x, y); c.scale(s / 40, s / 40); c.lineCap = 'round'; c.lineJoin = 'round'; c.lineWidth = 1.6;
+  c.shadowColor = col; c.shadowBlur = 18;
+  const bowl = new Path2D('M13 8h14v8a7 7 0 0 1-14 0z'); c.fillStyle = col; c.globalAlpha = .92; c.fill(bowl); c.globalAlpha = 1; c.strokeStyle = col; c.stroke(bowl);
+  c.stroke(new Path2D('M13 11H9a4 4 0 0 0 4 6M27 11h4a4 4 0 0 1-4 6M20 23v5M15 33h10M17 33l1-5h4l1 5'));
+  c.restore();
+}
+function sWrap(c, t, mw, max) { const w = String(t).split(' '), ln = []; let cur = ''; w.forEach(x => { const n = cur ? cur + ' ' + x : x; if (c.measureText(n).width > mw && cur) { ln.push(cur); cur = x; } else cur = n; }); if (cur) ln.push(cur); return ln.slice(0, max || 3); }
+function drawShare(cv, small) {
+  const W = small ? 90 : 1080, H = small ? 112 : (SH.fmt ? 1920 : 1350);
+  cv.width = W; cv.height = H; const c = cv.getContext('2d'), seed = 7 + (SH.id ? [...SH.id].reduce((a, ch) => a + ch.charCodeAt(0), 0) : 3);
+  shareBg(c, W, H, SH.bg, seed); if (small) return;
+  const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(0,0,0,.55)'); g.addColorStop(.3, 'rgba(0,0,0,.08)'); g.addColorStop(.55, 'rgba(0,0,0,.2)'); g.addColorStop(1, 'rgba(0,0,0,.78)'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+  const tr = trophyState(), L = levelInfo(tr), M = 90, gold = '#d4af37';
+  c.textBaseline = 'alphabetic'; c.fillStyle = '#fff'; c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 14;
+  // Kopf: Marke und Datum
+  c.font = '600 30px ' + SFONT; c.letterSpacing = '6px'; c.fillText('RUDERWERK', M, 118); c.letterSpacing = '0px';
+  c.fillStyle = gold; c.beginPath(); c.arc(M + c.measureText('RUDERWERK').width + 42 + 18, 108, 6, 0, 7); c.fill(); c.fillStyle = '#fff';
+  const sub = c.measureText('RUDERWERK').width;
+  let when = '';
+  const cy = H * (SH.fmt ? .36 : .33);
+  if (SH.kind === 'cup') {
+    const t = trophyById(SH.id), gt = tr.find(x => x.id === SH.id), ti = TIER[t.t];
+    when = gt ? new Date(gt.at).toLocaleDateString('de-DE', {day: 'numeric', month: 'long', year: 'numeric'}) : '';
+    // Strahlenkranz hinter dem Pokal
+    const rg = c.createRadialGradient(W / 2, cy, 0, W / 2, cy, 330); rg.addColorStop(0, ti.c + '66'); rg.addColorStop(1, ti.c + '00'); c.fillStyle = rg; c.fillRect(0, cy - 340, W, 680);
+    c.strokeStyle = ti.c; c.lineWidth = 3; c.globalAlpha = .8; c.beginPath(); c.arc(W / 2, cy, 235, 0, 7); c.stroke(); c.globalAlpha = 1;
+    sCup(c, W / 2 - 175, cy - 185, 350, ti.c);
+    c.fillStyle = ti.c; c.font = '600 30px ' + SFONT; c.letterSpacing = '8px'; c.textAlign = 'center'; c.fillText((ti.n + ' · Pokal').toUpperCase(), W / 2, cy + 330); c.letterSpacing = '0px';
+    c.fillStyle = '#fff'; c.font = '200 96px ' + SFONT; const ln = sWrap(c, t.n, W - 2 * M, 2); ln.forEach((x, k) => c.fillText(x, W / 2, cy + 440 + k * 104));
+    c.globalAlpha = .75; c.font = '300 38px ' + SFONT; sWrap(c, t.d, W - 2 * M, 2).forEach((x, k) => c.fillText(x, W / 2, cy + 440 + ln.length * 104 + 6 + k * 50)); c.globalAlpha = 1;
+  } else {
+    when = new Date().toLocaleDateString('de-DE', {day: 'numeric', month: 'long', year: 'numeric'});
+    const rg = c.createRadialGradient(W / 2, cy, 0, W / 2, cy, 360); rg.addColorStop(0, 'rgba(212,175,55,.35)'); rg.addColorStop(1, 'rgba(212,175,55,0)'); c.fillStyle = rg; c.fillRect(0, cy - 360, W, 720);
+    c.lineWidth = 4; c.strokeStyle = 'rgba(255,255,255,.18)'; c.beginPath(); c.arc(W / 2, cy, 230, 0, 7); c.stroke();
+    c.strokeStyle = gold; c.lineCap = 'round'; c.lineWidth = 8; c.beginPath(); c.arc(W / 2, cy, 230, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(.02, (L.xp - L.lo) / (L.hi - L.lo))); c.stroke();
+    c.textAlign = 'center'; c.fillStyle = '#fff'; c.globalAlpha = .7; c.font = '600 28px ' + SFONT; c.letterSpacing = '8px'; c.fillText('LEVEL', W / 2, cy - 78); c.letterSpacing = '0px'; c.globalAlpha = 1;
+    c.font = '200 200px ' + SFONT; c.fillText(String(L.lvl), W / 2, cy + 82);
+    c.font = '200 96px ' + SFONT; c.fillText(L.title, W / 2, cy + 400);
+    c.globalAlpha = .75; c.font = '300 38px ' + SFONT; c.fillText(fmtM(L.xp) + ' XP', W / 2, cy + 460); c.globalAlpha = 1;
+  }
+  c.textAlign = 'left';
+  // Datum rechts oben
+  if (when) { c.globalAlpha = .78; c.font = '300 30px ' + SFONT; c.textAlign = 'right'; c.fillText(when.toLowerCase(), W - M, 118); c.textAlign = 'left'; c.globalAlpha = 1; }
+  // Werte unten
+  const km = totalKm(), lap = Math.floor(km / 1032), pos = km - lap * 1032, pv = STATIONS.filter(s => s[0] <= pos).pop();
+  const cols = [['level', String(L.lvl), ''], ['pokale', tr.length + '/' + TROPHIES.length, ''], ['gesamt', km >= 10 ? km.toFixed(0) : km.toFixed(1).replace('.', ','), 'km'], ['rhein', pv ? pv[1].split(' ·')[0] : 'Konstanz', '']];
+  const cw = (W - 2 * M) / 4, y = H - 210;
+  c.fillStyle = 'rgba(255,255,255,.25)'; c.fillRect(M, y - 90, W - 2 * M, 2);
+  cols.forEach((q, k) => {
+    const x = M + k * cw; c.fillStyle = '#fff'; c.globalAlpha = .65; c.font = '300 27px ' + SFONT; c.fillText(q[0], x, y - 26); c.globalAlpha = 1;
+    let fz = 64; c.font = '200 ' + fz + 'px ' + SFONT; while (c.measureText(q[1]).width + (q[2] ? 56 : 0) > cw - 14 && fz > 30) { fz -= 4; c.font = '200 ' + fz + 'px ' + SFONT; }
+    c.fillText(q[1], x, y + 50);
+    if (q[2]) { const w = c.measureText(q[1]).width; c.globalAlpha = .65; c.font = '300 27px ' + SFONT; c.fillText(q[2], x + w + 8, y + 50); c.globalAlpha = 1; }
+  });
+  c.globalAlpha = .5; c.font = '300 26px ' + SFONT; c.fillText('gerudert mit RuderWerk', M, H - 80); c.globalAlpha = 1;
+}
+function openShareCard(kind, id) {
+  SH.kind = kind; SH.id = id || null;
+  cbNo = null;
+  openSheet(kind === 'cup' ? 'Pokal teilen' : 'Erfolge teilen', `<canvas id="shCv" class="shcv"></canvas>
+    <div class="sec" style="margin-top:6px"><h2>Hintergrund</h2><div class="shbgs">${SBG.map((n, i) => `<button class="shbg${SH.bg === i ? ' on' : ''}" data-shbg="${i}"><canvas data-shbt="${i}"></canvas>${n}</button>`).join('')}</div></div>
+    <div class="chips" style="margin:10px 0 0"><button class="chip${SH.fmt ? '' : ' on'}" data-shfmt="0">4:5 Beitrag</button><button class="chip${SH.fmt ? ' on' : ''}" data-shfmt="1">9:16 Story</button></div>
+    <button class="btn solid wide" id="shGo">Teilen</button><button class="btn wide" id="shSave">Als Bild speichern</button>`);
+  const paint = () => { drawShare($('#shCv')); $$('[data-shbt]').forEach(cv => { const b = SH.bg; SH.bg = +cv.dataset.shbt; drawShare(cv, true); SH.bg = b; }); };
+  (document.fonts && document.fonts.load ? Promise.all(['200 80px Manrope', '300 30px Manrope', '600 30px Manrope'].map(f => document.fonts.load(f))).catch(() => {}) : Promise.resolve()).then(paint);
+  $('#sheetBody').onclick = e => {
+    const b = e.target.closest('[data-shbg]'), f = e.target.closest('[data-shfmt]');
+    if (b) { SH.bg = +b.dataset.shbg; $$('.shbg').forEach(x => x.classList.toggle('on', x === b)); drawShare($('#shCv')); LS.set('shareBg', SH.bg); }
+    if (f) { SH.fmt = +f.dataset.shfmt; $$('[data-shfmt]').forEach(x => x.classList.toggle('on', x === f)); drawShare($('#shCv')); LS.set('shareFmt', SH.fmt); }
+    if (e.target.closest('#shGo')) shareExport(true);
+    if (e.target.closest('#shSave')) shareExport(false);
+  };
+}
+function shareExport(share) {
+  const cv = $('#shCv'); if (!cv) return;
+  const name = 'ruderwerk-' + (SH.kind === 'cup' ? SH.id : 'level') + '-' + new Date().toISOString().slice(0, 10) + '.png';
+  const b64 = cv.toDataURL('image/png').split(',')[1];
+  const title = SH.kind === 'cup' ? 'Neuer Pokal: ' + trophyById(SH.id).n : 'Mein RuderWerk-Level';
+  if (N && N.shareImage) { if (share) N.shareImage(name, b64, title); else { const p = N.saveImage(name, b64); toast(p ? 'Gespeichert in ' + p : 'Speichern fehlgeschlagen'); } return; }
+  const a = document.createElement('a'); a.href = 'data:image/png;base64,' + b64; a.download = name; a.click();
+}
+SH.bg = LS.get('shareBg', 0); SH.fmt = LS.get('shareFmt', 0);
+document.addEventListener('click', e => { const s = e.target.closest('[data-sharecup]'); if (s) { e.stopPropagation(); openShareCard('cup', s.dataset.sharecup); } const l = e.target.closest('#lvlShare'); if (l) openShareCard('level'); }, true);
 
 /* ---------- Samsung Health (über Health Connect) ---------- */
 function hcSend(s) {
@@ -1520,11 +1660,12 @@ const INTRO = [
   {art: 'radar', t: 'Gerät suchen', p: 'Oben rechts startest du die Suche. RuderWerk erkennt Rudergeräte mit FTMS-Bluetooth, den Concept2 PM5 und Pulsgurte. Das letzte Gerät verbindet sich beim nächsten Öffnen von selbst.'},
   {art: 'live', t: 'Live rudern', p: 'Große Pace-Anzeige, Zeit, Meter, Schlagzahl, Watt und Puls. Wähle Frei, eine Distanz oder eine Zeit. Losrudern startet das Training, Stehenbleiben pausiert es. Die Zielpace zeigt, ob du vorn oder hinten liegst.'},
   {art: 'chart', t: 'Auswertung', p: 'Woche, Monat, Jahr: Meter, Zeit, Ø Pace, Wochenziel und Trend. Jede Einheit mit Kurven, Splits und Pulszonen.'},
-  {art: 'cups', t: 'Spiele, Pokale & Pläne', p: 'Ruder gegen dein Geisterboot, gewinne Regatten, halte die Pace oder jag Watt. Sammle Pokale, steig im Level auf und ruder virtuell den Rhein hinunter – von Konstanz bis zur Nordsee. Trainingspläne sagen dir, was als Nächstes dran ist.'},
+  {art: 'cups', t: 'Spiele, Pokale & Pläne', p: 'Ruder gegen dein Geisterboot, gewinne Regatten, halte die Pace oder jag Watt. Sammle Pokale, steig im Level auf, ruder virtuell den Rhein hinunter – von Konstanz bis zur Nordsee – und teile deine Erfolge als Bild. Trainingspläne sagen dir, was als Nächstes dran ist.'},
   {art: 'trophy', t: 'Bestzeiten', p: 'RuderWerk findet in jeder Einheit deine schnellsten 500 m, 1.000 m, 2.000 m, 5.000 m und 10.000 m – auch mitten im Training.'},
   {art: 'nav', t: 'Feedback & Updates', p: 'Unten findest du Feedback und Einstellungen. Neue Versionen werden bei jedem Start gesucht und direkt in der App installiert. Ohne Gerät? Probier das Demo-Rudergerät in der Suche.'}
 ];
 const NEWS = [
+  {v: '1.5', art: 'cups', t: 'Erfolge teilen', p: 'Teile einen Pokal oder dein Level als Bild – mit deinen Werten auf einem von sechs Hintergründen: Morgensee, Rhein, Abendrot, Nacht, Regatta oder Gold. Als Beitrag im Format 4:5 oder als Story in 9:16, direkt teilen oder als Bild speichern.'},
   {v: '1.4', art: 'radar', t: 'Rekorder für Geräte mit dunklem Display', p: 'Schaltet dein Rudergerät beim Verbinden sein Display ab, wartet es auf Befehle der App. RuderWerk lädt jetzt sofort den kompletten Geräte-Aufbau hoch und liest alle Werte einmal aus. Phasen lassen sich mit einem Tipp markieren.'},
   {v: '1.3', art: 'radar', t: 'Automatischer Datenrekorder', p: 'Rudergeräte ohne FTMS: Die Rohdaten werden jetzt automatisch hochgeladen, niemand muss etwas teilen. Wer rudert, kann optional eintragen, was das Display zeigt.'},
   {v: '1.3', art: 'cups', t: 'Duelle mit Freunden', p: 'Schick eine Einheit als Duell-Code. Deine Freunde rudern in RuderWerk gegen dein Boot, und die Bestenliste zeigt, wer vorn liegt.'},
@@ -1571,7 +1712,7 @@ $('#newsClose').addEventListener('click', closeNews);
 /* ---------- Feedback ---------- */
 const FB = {
   type: ['Lob', 'Fehler', 'Idee / Wunsch', 'Design', 'Frage', 'Sonstiges'],
-  area: ['Gerätesuche', 'Verbindung', 'Datenrekorder', 'Duelle', 'Uhr', 'Takt-Klick', 'Ziele', 'Erinnerungen', 'Wochenrückblick', 'Live-Werte', 'Training', 'Intervalle', 'Spiele', 'Pokale/Level', 'Rhein-Reise', 'Trainingspläne', 'Sprachansagen', 'Samsung Health', 'Auswertung', 'Bestzeiten', 'Puls', 'Export/Import', 'Updates', 'Design', 'Sonstiges'],
+  area: ['Gerätesuche', 'Verbindung', 'Datenrekorder', 'Duelle', 'Uhr', 'Takt-Klick', 'Ziele', 'Erinnerungen', 'Wochenrückblick', 'Live-Werte', 'Training', 'Intervalle', 'Spiele', 'Pokale/Level', 'Erfolge teilen', 'Rhein-Reise', 'Trainingspläne', 'Sprachansagen', 'Samsung Health', 'Auswertung', 'Bestzeiten', 'Puls', 'Export/Import', 'Updates', 'Design', 'Sonstiges'],
   quick: ['Ansage zu leise/laut', 'Samsung Health zeigt nichts', 'Mehr Spiele', 'Gerät wird nicht gefunden', 'Verbindung bricht ab', 'Werte stimmen nicht', 'Meter fehlen', 'Puls fehlt', 'Auto-Start/Pause klappt nicht', 'Mehr Trainingsprogramme', 'Intervalle gewünscht', 'Update klappt nicht', 'Gefällt mir sehr']
 };
 const fbSel = {type: 'Lob', area: new Set(), quick: new Set(), rate: 0};

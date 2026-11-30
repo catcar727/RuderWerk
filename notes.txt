@@ -1,4 +1,5 @@
-RuderWerk 1.4
-- Datenrekorder lädt beim Verbinden sofort den Geräte-Aufbau hoch, auch wenn das Gerät noch keine Daten sendet
-- Alle lesbaren Werte des Geräts werden einmal ausgelesen
-- Phasen-Markierungen (ruhig, schnell, Pause, Widerstand) statt Display-Werten
+RuderWerk 1.5
+- Erfolge teilen: Pokal oder Level als Bild mit deinen Werten
+- Sechs Hintergründe: Morgensee, Rhein, Abendrot, Nacht, Regatta, Gold
+- Format 4:5 Beitrag oder 9:16 Story, teilen oder unter Bilder/RuderWerk speichern
+- Teilen-Knopf auch bei neu erreichten Pokalen nach der Einheit
