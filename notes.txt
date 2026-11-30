@@ -1,0 +1,7 @@
+RuderWerk 1.0
+- Bluetooth-Suche nach Rudergeräten (FTMS), Concept2 PM5 und Pulsgurten
+- Live-Training: Pace, Zeit, Meter, Schlagzahl, Watt, Puls, kcal, Züge
+- Modi Frei, 500 m bis 5.000 m, 10 bis 30 min, Zielpace-Anzeige
+- Automatischer Start und Auto-Pause
+- Auswertung: Woche/Monat/Jahr, Wochenziel, Trend, Bestzeiten, Splits, Pulszonen
+- CSV-Export und -Import, Demo-Rudergerät zum Ausprobieren

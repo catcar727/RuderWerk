@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>RuderWerk</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<!-- Intro: Ring zeichnet sich, Ruder taucht ein, Wellen ziehen weg -->
+<div id="splash">
+  <svg class="splash-logo" viewBox="0 0 120 120" aria-hidden="true">
+    <circle class="r" pathLength="100" cx="60" cy="60" r="42"/>
+    <path class="hull" pathLength="100" d="M30 62Q60 76 90 62"/>
+    <g class="oar"><path d="M44 38L74 86"/><path class="blade" d="M70.5 79.5L81 76.5L86 86L76 90Z"/></g>
+    <path class="wv" d="M34 80q6-4 12 0"/><path class="wv w2" d="M50 90q6-4 12 0"/>
+  </svg>
+  <div class="splash-name">RuderWerk<sup class="vlabel"></sup></div>
+</div>
+
+<header id="top">
+  <div class="brand"><svg class="mini-logo" viewBox="0 0 120 120"><circle cx="60" cy="60" r="42"/><path d="M30 62Q60 76 90 62M44 38L74 86"/><path class="g" d="M70.5 79.5L81 76.5L86 86L76 90Z"/></svg>RuderWerk<sup class="vlabel"></sup></div>
+  <button class="conn" id="connBtn"><i></i><span id="connTxt">Nicht verbunden</span></button>
+</header>
+
+<main>
+  <!-- ===== TRAINING ===== -->
+  <section id="v-row" class="view active">
+    <div class="chips row" id="modes"></div>
+    <div class="goal" id="goalBox" hidden><div class="goal-bar"><i id="goalFill"></i></div><div class="goal-t" id="goalTxt"></div></div>
+
+    <div class="pace-big">
+      <div class="lbl">Pace <span class="muted">/500 m</span></div>
+      <div class="num" id="mPace">–:––</div>
+      <div class="ghost" id="ghost"></div>
+    </div>
+
+    <div class="metrics">
+      <div><b id="mTime">0:00</b><small>Zeit</small></div>
+      <div><b id="mDist">0</b><small>Meter</small></div>
+      <div><b id="mSpm">–</b><small>Schläge/min</small></div>
+      <div><b id="mPow">–</b><small>Watt</small></div>
+      <div><b id="mHr">–</b><small>Puls</small></div>
+      <div><b id="mKcal">0</b><small>kcal</small></div>
+      <div><b id="mStr">0</b><small>Züge</small></div>
+      <div><b id="mAvg">–:––</b><small>Ø Pace</small></div>
+    </div>
+
+    <div class="spark-wrap"><div class="spark-h"><span>Pace · letzte 2 Minuten</span><span class="muted" id="sparkR"></span></div><svg id="spark" viewBox="0 0 300 70" preserveAspectRatio="none"></svg></div>
+
+    <div class="state" id="rowState">Verbinde dein Rudergerät, um zu starten.</div>
+    <div class="ctrl">
+      <button class="btn big ghostb" id="btnStop" hidden>Beenden</button>
+      <button class="btn big solid" id="btnStart">Start</button>
+    </div>
+  </section>
+
+  <!-- ===== AUSWERTUNG ===== -->
+  <section id="v-stats" class="view">
+    <div class="page-t">Auswertung</div>
+    <div class="chips" id="periods">
+      <button class="chip on" data-p="week">Woche</button>
+      <button class="chip" data-p="month">Monat</button>
+      <button class="chip" data-p="year">Jahr</button>
+      <button class="chip" data-p="all">Gesamt</button>
+    </div>
+    <div class="stats" id="sumStats"></div>
+    <div class="sec"><h2>Verlauf <span class="muted" id="barsHint"></span></h2><div id="bars"></div></div>
+    <div class="sec"><h2>Wochenziel <span class="muted" id="weekTxt"></span></h2><div id="weekGoal"></div></div>
+    <div class="sec"><h2>Trend Ø Pace <span class="muted">je Einheit</span></h2><div id="trend"></div></div>
+    <div class="sec"><h2>Bestwerte</h2><div id="bests"></div></div>
+    <div class="sec"><h2>Einheiten <span class="muted" id="sessCount"></span></h2><div id="sessList"></div></div>
+  </section>
+
+  <!-- ===== EINSTELLUNGEN ===== -->
+  <section id="v-set" class="view">
+    <div class="page-t">Einstellungen</div>
+    <div id="settings"></div>
+  </section>
+</main>
+
+<!-- Gerätesuche -->
+<div id="scan" class="sheet" hidden><div class="sheet-in">
+  <div class="sheet-h"><b>Geräte</b><button class="ring-btn small" id="scanClose" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div>
+  <div id="linked"></div>
+  <div class="radar" id="radar">
+    <svg viewBox="0 0 120 120"><circle class="rw" cx="60" cy="60" r="20"/><circle class="rw r2" cx="60" cy="60" r="20"/><circle class="rw r3" cx="60" cy="60" r="20"/><circle class="core" cx="60" cy="60" r="5"/></svg>
+    <div><b id="scanTitle">Suche bereit</b><small id="scanSub">Rudergerät einschalten und kurz anrudern, damit es sichtbar wird.</small></div>
+  </div>
+  <div class="chips" id="scanFilter">
+    <button class="chip on" data-sf="fit">Rudergeräte &amp; Pulsgurte</button>
+    <button class="chip" data-sf="all">Alle Geräte</button>
+  </div>
+  <div id="found"></div>
+  <button class="btn solid wide" id="scanGo">Suche starten</button>
+  <button class="btn wide" id="demoGo">Demo-Rudergerät verbinden</button>
+</div></div>
+
+<!-- Einheit im Detail -->
+<div id="detail" class="overlay" hidden><div class="det-in">
+  <div class="det-top"><button class="ring-btn small" id="detClose" aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></svg></button><span class="muted" id="detKicker"></span><button class="ring-btn small" id="detMore" aria-label="Mehr"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r=".8"/><circle cx="12" cy="12" r=".8"/><circle cx="18" cy="12" r=".8"/></svg></button></div>
+  <div class="det-body" id="detBody"></div>
+</div></div>
+
+<div id="sheet" class="sheet" hidden><div class="sheet-in"><div class="sheet-h"><b id="sheetTitle"></b><button class="ring-btn small" id="sheetClose" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div><div id="sheetBody"></div></div></div>
+<div id="toast"></div>
+
+<div id="upd" class="sheet center" hidden><div class="sheet-in">
+  <div class="sheet-h"><b id="updTitle">Update verfügbar</b><button class="ring-btn small" id="updClose" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div>
+  <div class="muted" id="updSub" style="font-size:12.5px"></div>
+  <div id="updNotes" class="upd-notes"></div>
+  <div class="upd-bar" id="updBar" hidden><i id="updFill"></i></div>
+  <div class="muted" id="updState" style="font-size:12.5px;margin-top:8px"></div>
+  <button class="btn solid wide" id="updGo">Jetzt installieren</button>
+  <div class="upd-relaunch" id="updRelaunch" hidden>
+    <div><b>Danach automatisch öffnen?</b><small>Dafür einmalig „Über anderen Apps einblenden“ erlauben. Sonst erscheint nach dem Update eine Meldung zum Öffnen.</small></div>
+    <button class="btn" id="relaunchAllow">Erlauben</button>
+  </div>
+</div></div>
+
+<!-- Infos beim Öffnen: Vollbild -->
+<div id="news" class="overlay" hidden>
+  <div class="news-in">
+    <div class="news-top"><span class="muted" id="newsKicker">Willkommen</span><button class="ring-btn small" id="newsClose" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div>
+    <div class="news-track" id="newsTrack"></div>
+    <div class="news-bottom"><div class="news-dots" id="newsDots"></div><button class="btn solid" id="newsNext">Weiter</button></div>
+  </div>
+</div>
+
+<!-- Feedback -->
+<div id="fb" class="sheet" hidden><div class="sheet-in">
+  <div class="sheet-h"><b>Feedback</b><button class="ring-btn small" id="fbClose" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div>
+  <div class="fb-l">Worum geht es?</div>
+  <div class="chips" id="fbType"></div>
+  <div class="fb-l">Welcher Bereich?</div>
+  <div class="chips" id="fbArea"></div>
+  <div class="fb-l">Wie gefällt dir RuderWerk?</div>
+  <div class="rate" id="fbRate"></div>
+  <div class="fb-l">Schnellauswahl</div>
+  <div class="chips" id="fbQuick"></div>
+  <div class="fb-l">Deine Nachricht <span class="muted">(optional)</span></div>
+  <textarea id="fbText" rows="3" placeholder="Was ist dir aufgefallen?"></textarea>
+  <label class="set fb-dev"><div class="l">Geräteinfos anhängen<small id="fbDevInfo">App-Version, Android-Version, Gerät</small></div><span class="sw"><input type="checkbox" id="fbDev" checked><span></span></span></label>
+  <button class="btn solid wide" id="fbSend">Per Messenger teilen</button>
+</div></div>
+
+<nav id="nav">
+  <button data-v="row" class="on">Training</button>
+  <button data-v="stats">Auswertung</button>
+  <button data-v="fb">Feedback</button>
+  <button data-v="set">Einstellungen</button>
+</nav>
+
+<script src="app.js"></script>
+</body>
+</html>
