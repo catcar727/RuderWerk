@@ -69,7 +69,7 @@ window.onConn = o => {
     else { cfg.lastHr = {a: o.a, n: o.n}; if (was !== 'on') toast('Pulsgurt verbunden'); }
     saveCfg();
   }
-  if (o.s === 'on' && o.p === 'raw' && was !== 'on') { toast('Unbekanntes Protokoll – der Datenrekorder zeichnet auf' + (cfg.recUpload ? ' und lädt automatisch hoch' : '')); if (N) N.keepScreen(true); }
+  if (o.s === 'on' && o.p === 'raw' && was !== 'on') { toast('Unbekanntes Protokoll – der Datenrekorder zeichnet auf' + (cfg.recUpload ? ' und lädt automatisch hoch' : '')); if (N) N.keepScreen(true); rec.t0 = rec.t0 || Date.now(); setTimeout(() => recUpload(true, true), 5000); }
   if (o.role === 'rower' && o.s !== 'on' && was === 'on' && c.p === 'raw') { recUpload(true); if (N && run.st === 'idle') N.keepScreen(false); }
   if (o.role === 'hr' && o.s === 'on' && o.p === 'watch' && was !== 'on') toast('Uhr verbunden – Puls und Live-Werte');
   if (o.s === 'unsupported') toast((o.n || 'Gerät') + ' liefert keine bekannten Rudergerät-Daten');
@@ -1157,21 +1157,23 @@ const rec = {t0: 0, lines: [], chars: {}, info: {}, services: []};
 window.onRaw = o => {
   if (!rec.t0) rec.t0 = Date.now();
   const c = rec.chars[o.u] = rec.chars[o.u] || {n: 0, last: '', p: o.p || ''}; c.n++; c.last = o.h;
-  if (rec.lines.length < 20000) rec.lines.push(((Date.now() - rec.t0) / 1000).toFixed(2) + ' ' + o.u + ' ' + o.h);
+  if (rec.lines.length < 20000) rec.lines.push(((Date.now() - rec.t0) / 1000).toFixed(2) + (o.r ? ' LESEN ' : ' ') + o.u + ' ' + o.h);
   if (!$('#sheet').hidden && $('#recLive')) renderRecLive();
 };
 window.onInfo = o => { rec.info[o.k] = o.v; };
 window.onServices = o => { rec.services = o.list || []; };
 function openRecorder() {
   openSheet('Datenrekorder', `<p>Dein Gerät spricht kein bekanntes Protokoll. RuderWerk zeichnet alles auf, was es sendet. So geht’s:</p>
-    <ol class="ds" style="padding-left:18px;margin:0"><li>Einfach rudern – 1 Minute ruhig, 30 Sekunden schnell, 20 Sekunden Pause ist ideal.</li><li>Die Aufnahme wird automatisch hochgeladen, du musst nichts teilen.</li><li>Wenn möglich unten eintragen, was das Display am Ende zeigt.</li></ol>
+    <ol class="ds" style="padding-left:18px;margin:0"><li>Einfach rudern – 1 Minute ruhig, 30 Sekunden schnell, 20 Sekunden Pause ist ideal.</li><li>Alles wird automatisch hochgeladen – auch der Aufbau des Geräts, falls es noch keine Daten schickt.</li><li>Wenn möglich beim Wechsel kurz die passende Phase antippen.</li></ol>
     <div class="fb-l">Gerät</div><div class="muted" style="font-size:13px;line-height:1.5">${esc(conn.rower.n || '–')} · ${esc(conn.rower.a || '')}${Object.keys(rec.info).map(k => '<br>' + esc(k) + ': ' + esc(rec.info[k])).join('')}</div>
     <div class="fb-l">Upload</div><div class="muted" id="recUp" style="font-size:13px"></div>
-    <div class="fb-l">Anzeige am Gerät <span class="muted">(optional, hilft beim Entschlüsseln)</span></div>
-    <div class="duel-in"><input id="recNote" placeholder="z. B. 520 m · 2:31 · 24 s/min"><button class="btn" id="recNoteGo">Senden</button></div>
+    <div class="fb-l">Phase markieren <span class="muted">(optional, hilft beim Entschlüsseln)</span></div>
+    <div class="chips" id="recMarks">${['Ruhig rudern', 'Schnell', 'Pause', 'Widerstand höher', 'Widerstand niedriger', 'Fertig'].map(m => `<button class="chip" data-mark="${m}">${m}</button>`).join('')}</div>
+    <div class="duel-in"><input id="recNote" placeholder="Eigene Notiz, z. B. Stufe 5"><button class="btn" id="recNoteGo">Senden</button></div>
     <div class="fb-l">Live-Daten <span class="muted" id="recCount"></span></div><div id="recLive"></div>
     <button class="btn solid wide" id="recShare">Aufnahme teilen</button><button class="btn wide" id="recSave">Als Datei speichern</button><button class="btn wide ghostb" id="recClear">Aufnahme leeren</button>`);
   renderRecLive(); renderRecUp();
+  $('#recMarks').onclick = e => { const b = e.target.closest('[data-mark]'); if (!b) return; if (!rec.t0) rec.t0 = Date.now(); rec.lines.push(((Date.now() - rec.t0) / 1000).toFixed(2) + ' MARKE ' + b.dataset.mark); toast('Markiert: ' + b.dataset.mark); if (cfg.vibrate && N) N.vibrate(40); recUpload(true); };
   $('#recNoteGo').onclick = () => { const v = $('#recNote').value.trim(); if (!v) return; if (!rec.t0) rec.t0 = Date.now(); rec.lines.push(((Date.now() - rec.t0) / 1000).toFixed(2) + ' NOTIZ ' + v); $('#recNote').value = ''; toast('Notiz gespeichert'); recUpload(true); };
   $('#recShare').onclick = () => { if (N) N.share('RuderWerk Datenrekorder', recText(2500)); };
   $('#recSave').onclick = () => saveFile('ruderwerk-rekorder-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.txt', recText(20000));
@@ -1180,7 +1182,7 @@ function openRecorder() {
 function renderRecLive() {
   const k = Object.keys(rec.chars);
   $('#recCount').textContent = rec.lines.length + ' Pakete';
-  $('#recLive').innerHTML = k.length ? k.map(u => `<div class="rc"><b>${esc(u)}</b><small>${rec.chars[u].n} × · ${esc(rec.chars[u].p)}</small><code>${esc(rec.chars[u].last)}</code></div>`).join('') : '<div class="empty">Noch keine Daten – einfach losrudern.</div>';
+  $('#recLive').innerHTML = k.length ? k.map(u => `<div class="rc"><b>${esc(u)}</b><small>${rec.chars[u].n} × · ${esc(rec.chars[u].p)}</small><code>${esc(rec.chars[u].last)}</code></div>`).join('') : '<div class="empty">Noch keine Datenpakete. Das ist bei Geräten normal, die ihr Display ausschalten und auf Befehle der App warten – der Geräte-Aufbau wurde trotzdem hochgeladen.</div>';
 }
 function recText(max) {
   const L = ['RuderWerk ' + VER + ' – Datenrekorder', 'Gerät: ' + (conn.rower.n || '') + ' ' + (conn.rower.a || ''), 'Telefon: ' + devInfo()];
@@ -1201,15 +1203,17 @@ async function sbPost(path, body, wantJson) {
 }
 if (!cfg.iid) { cfg.iid = 'rw-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); saveCfg(); }
 Object.assign(rec, {sent: 0, chunk: 0, upAt: 0, upErr: '', busy: false});
-async function recUpload(force) {
-  if (!cfg.recUpload || rec.busy || rec.lines.length <= rec.sent) return;
+async function recUpload(force, structure) {
+  if (!cfg.recUpload || rec.busy) return;
+  if (!structure && rec.lines.length <= rec.sent) return;
   if (!force && rec.lines.length - rec.sent < 20 && Date.now() - rec.upAt < 120000) return;
   rec.busy = true;
   const part = rec.lines.slice(rec.sent, rec.sent + 4000);
+  if (structure && !part.length) part.push('VERBUNDEN ' + new Date().toISOString() + ' · noch keine Datenpakete');
   try {
     await sbPost('ruderwerk_rec', {install_id: cfg.iid, app_ver: VER, device_name: (conn.rower.n || '').slice(0, 120), device_addr: (conn.rower.a || '').slice(0, 40),
       info: Object.assign({start: rec.t0 ? new Date(rec.t0).toISOString() : null, phone: devInfo()}, rec.info), services: rec.services, chunk: rec.chunk, lines: part.join('\n')});
-    rec.sent += part.length; rec.chunk++; rec.upAt = Date.now(); rec.upErr = '';
+    rec.sent = Math.min(rec.lines.length, rec.sent + part.length); rec.chunk++; rec.upAt = Date.now(); rec.upErr = '';
   } catch (e) { rec.upErr = e.message || 'Fehler'; }
   rec.busy = false;
   if ($('#recUp')) renderRecUp();
@@ -1521,6 +1525,7 @@ const INTRO = [
   {art: 'nav', t: 'Feedback & Updates', p: 'Unten findest du Feedback und Einstellungen. Neue Versionen werden bei jedem Start gesucht und direkt in der App installiert. Ohne Gerät? Probier das Demo-Rudergerät in der Suche.'}
 ];
 const NEWS = [
+  {v: '1.4', art: 'radar', t: 'Rekorder für Geräte mit dunklem Display', p: 'Schaltet dein Rudergerät beim Verbinden sein Display ab, wartet es auf Befehle der App. RuderWerk lädt jetzt sofort den kompletten Geräte-Aufbau hoch und liest alle Werte einmal aus. Phasen lassen sich mit einem Tipp markieren.'},
   {v: '1.3', art: 'radar', t: 'Automatischer Datenrekorder', p: 'Rudergeräte ohne FTMS: Die Rohdaten werden jetzt automatisch hochgeladen, niemand muss etwas teilen. Wer rudert, kann optional eintragen, was das Display zeigt.'},
   {v: '1.3', art: 'cups', t: 'Duelle mit Freunden', p: 'Schick eine Einheit als Duell-Code. Deine Freunde rudern in RuderWerk gegen dein Boot, und die Bestenliste zeigt, wer vorn liegt.'},
   {v: '1.3', art: 'watch', t: 'RuderWerk Uhr', p: 'Die neue App für die Galaxy Watch schickt den Puls ans Handy und zeigt Pace, Zeit, Meter und Hinweise am Handgelenk. Bei Intervallen vibriert sie.'},

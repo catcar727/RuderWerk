@@ -302,6 +302,7 @@ public class Ble {
                                 BluetoothGattDescriptor d = c.getDescriptor(CCCD);
                                 if (d != null) q.add(d);
                             }
+                            if ((pr & BluetoothGattCharacteristic.PROPERTY_READ) != 0) q.add(c); // Inhalte einmal auslesen
                         }
                     }
                 }
@@ -380,12 +381,27 @@ public class Ble {
         }
 
         @Override
-        public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic c, byte[] v, int status) { data(c.getUuid(), v); next(gatt); }
+        public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic c, byte[] v, int status) { read(c.getUuid(), v); next(gatt); }
 
         @SuppressWarnings("deprecation")
         @Override
         public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic c, int status) {
-            if (Build.VERSION.SDK_INT < 33) { data(c.getUuid(), c.getValue()); next(gatt); }
+            if (Build.VERSION.SDK_INT < 33) { read(c.getUuid(), c.getValue()); next(gatt); }
+        }
+
+        void read(UUID u, byte[] v) {
+            if ("raw".equals(proto) && !u.equals(MANU) && !u.equals(MODEL) && !u.equals(FW) && !u.equals(BAT)) { raw(u, v, true); return; }
+            data(u, v);
+        }
+
+        void raw(UUID u, byte[] v, boolean isRead) {
+            try {
+                StringBuilder hx = new StringBuilder();
+                if (v != null) for (byte x : v) hx.append(String.format("%02x ", x & 0xff));
+                JSONObject o = new JSONObject();
+                o.put("u", shortU(u)); o.put("h", hx.toString().trim()); if (isRead) o.put("r", 1);
+                sink.call("onRaw", o.toString());
+            } catch (Exception ignored) {}
         }
 
         void data(UUID u, byte[] v) {

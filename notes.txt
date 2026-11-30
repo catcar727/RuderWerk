@@ -1,9 +1,4 @@
-RuderWerk 1.3
-- Datenrekorder lädt die Rohdaten unbekannter Rudergeräte jetzt automatisch hoch – niemand muss etwas teilen
-- Duelle mit Freunden: Einheit als Code verschicken, Freunde rudern gegen dein Boot, mit Bestenliste
-- Neue App „RuderWerk Uhr“ für die Galaxy Watch: Puls ans Handy, Live-Werte und Vibration bei Intervallen
-- Ziele: Wochen-, Kalorien- und Monatsziel als Ringe
-- Wochenrückblick sonntags um 19 Uhr und in der Auswertung
-- Trainings-Erinnerungen an wählbaren Tagen, mit der nächsten Plan-Einheit
-- Takt-Klick (Metronom) für die Ziel-Schlagzahl
-- Neue Pokale: Monatsziel und Kalorienziel
+RuderWerk 1.4
+- Datenrekorder lädt beim Verbinden sofort den Geräte-Aufbau hoch, auch wenn das Gerät noch keine Daten sendet
+- Alle lesbaren Werte des Geräts werden einmal ausgelesen
+- Phasen-Markierungen (ruhig, schnell, Pause, Widerstand) statt Display-Werten
