@@ -27,10 +27,11 @@
   <!-- ===== TRAINING ===== -->
   <section id="v-row" class="view active">
     <div class="chips row" id="modes"></div>
-    <div class="goal" id="goalBox" hidden><div class="goal-bar"><i id="goalFill"></i></div><div class="goal-t" id="goalTxt"></div></div>
+    <div class="plan-card" id="planCard" hidden></div>
+    <div class="goal" id="goalBox" hidden><div class="goal-bar"><i id="goalFill"></i></div><div class="goal-dots" id="goalDots"></div><div class="goal-t" id="goalTxt"></div></div>
 
     <div class="pace-big">
-      <div class="lbl">Pace <span class="muted">/500 m</span></div>
+      <div class="lbl" id="bigLbl">Pace <span class="muted">/500 m</span></div>
       <div class="num" id="mPace">–:––</div>
       <div class="ghost" id="ghost"></div>
     </div>
@@ -46,6 +47,7 @@
       <div><b id="mAvg">–:––</b><small>Ø Pace</small></div>
     </div>
 
+    <div class="race" id="race" hidden></div>
     <div class="spark-wrap"><div class="spark-h"><span>Pace · letzte 2 Minuten</span><span class="muted" id="sparkR"></span></div><svg id="spark" viewBox="0 0 300 70" preserveAspectRatio="none"></svg></div>
 
     <div class="state" id="rowState">Verbinde dein Rudergerät, um zu starten.</div>
@@ -70,6 +72,16 @@
     <div class="sec"><h2>Trend Ø Pace <span class="muted">je Einheit</span></h2><div id="trend"></div></div>
     <div class="sec"><h2>Bestwerte</h2><div id="bests"></div></div>
     <div class="sec"><h2>Einheiten <span class="muted" id="sessCount"></span></h2><div id="sessList"></div></div>
+  </section>
+
+  <!-- ===== ERFOLGE ===== -->
+  <section id="v-goals" class="view">
+    <div class="page-t">Erfolge</div>
+    <div id="lvl"></div>
+    <div class="sec"><h2>Rhein-Reise <span class="muted">Konstanz → Nordsee</span></h2><div id="rhine"></div></div>
+    <div class="sec"><h2>Trainingspläne</h2><div id="plans"></div></div>
+    <div class="sec"><h2>Pokale</h2><div class="cups" id="cups"></div></div>
+    <div class="sec"><h2>Spiele</h2><div id="records"></div></div>
   </section>
 
   <!-- ===== EINSTELLUNGEN ===== -->
@@ -147,6 +159,7 @@
 <nav id="nav">
   <button data-v="row" class="on">Training</button>
   <button data-v="stats">Auswertung</button>
+  <button data-v="goals">Erfolge</button>
   <button data-v="fb">Feedback</button>
   <button data-v="set">Einstellungen</button>
 </nav>

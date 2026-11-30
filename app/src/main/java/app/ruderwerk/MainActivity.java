@@ -32,7 +32,32 @@ import android.webkit.WebViewClient;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import android.health.connect.HealthConnectException;
+import android.health.connect.HealthConnectManager;
+import android.health.connect.InsertRecordsResponse;
+import android.health.connect.datatypes.ActiveCaloriesBurnedRecord;
+import android.health.connect.datatypes.DistanceRecord;
+import android.health.connect.datatypes.ExerciseSessionRecord;
+import android.health.connect.datatypes.ExerciseSessionType;
+import android.health.connect.datatypes.HeartRateRecord;
+import android.health.connect.datatypes.Metadata;
+import android.health.connect.datatypes.Record;
+import android.health.connect.datatypes.units.Energy;
+import android.health.connect.datatypes.units.Length;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.os.OutcomeReceiver;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+
+import org.json.JSONArray;
 import org.json.JSONObject;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -47,7 +72,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 public class MainActivity extends Activity {
-    private static final int REQ_PERM = 21, REQ_BT = 22, REQ_IMPORT = 23;
+    private static final int REQ_PERM = 21, REQ_BT = 22, REQ_IMPORT = 23, REQ_HC = 24;
+    private static final String[] HC_PERMS = {"android.permission.health.WRITE_EXERCISE", "android.permission.health.WRITE_DISTANCE",
+            "android.permission.health.WRITE_ACTIVE_CALORIES_BURNED", "android.permission.health.WRITE_HEART_RATE"};
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private final List<String[]> ttsPending = new ArrayList<>();
+    private AudioFocusRequest focusReq;
+    private int uttId = 0;
     private WebView web;
     private final Handler h = new Handler(Looper.getMainLooper());
     private boolean ready = false;
@@ -131,6 +163,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (ble != null) ble.closeAll();
+        if (tts != null) { try { tts.shutdown(); } catch (Exception ignored) {} }
         super.onDestroy();
     }
 
@@ -164,6 +197,85 @@ public class MainActivity extends Activity {
     private boolean has(String p) { return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
 
     private File store() { return new File(getFilesDir(), "sessions.json"); }
+
+    // ------------------------------------------------------------------ Sprachausgabe
+    private void ttsInit() {
+        if (tts != null) return;
+        AudioManager am = getSystemService(AudioManager.class);
+        AudioAttributes aa = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
+        focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(aa).build();
+        tts = new TextToSpeech(this, st -> {
+            if (st != TextToSpeech.SUCCESS) return;
+            try { tts.setLanguage(Locale.GERMANY); } catch (Exception ignored) {}
+            tts.setAudioAttributes(aa);
+            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override public void onStart(String id) { try { am.requestAudioFocus(focusReq); } catch (Exception ignored) {} }
+                @Override public void onDone(String id) { if (!tts.isSpeaking()) try { am.abandonAudioFocusRequest(focusReq); } catch (Exception ignored) {} }
+                @Override public void onError(String id) { try { am.abandonAudioFocusRequest(focusReq); } catch (Exception ignored) {} }
+            });
+            ttsReady = true;
+            for (String[] p : ttsPending) speakNow(p[0], "1".equals(p[1]));
+            ttsPending.clear();
+        });
+    }
+
+    private void speakNow(String text, boolean flush) {
+        if (!ttsReady) { ttsInit(); ttsPending.add(new String[]{text, flush ? "1" : "0"}); return; }
+        tts.speak(text, flush ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, "rw" + (uttId++));
+    }
+
+    // ------------------------------------------------------------------ Health Connect (Samsung Health)
+    private HealthConnectManager hcm() {
+        if (Build.VERSION.SDK_INT < 34) return null;
+        try { return getSystemService(HealthConnectManager.class); } catch (Throwable t) { return null; }
+    }
+
+    private boolean hcAllowed() {
+        for (String p : HC_PERMS) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) return false;
+        return true;
+    }
+
+    private Metadata hcMeta(String id) {
+        return new Metadata.Builder().setClientRecordId(id).setRecordingMethod(Metadata.RECORDING_METHOD_ACTIVELY_RECORDED).build();
+    }
+
+    private void hcWriteNow(String json) {
+        String sid = "";
+        try {
+            JSONObject o = new JSONObject(json);
+            sid = o.getString("id");
+            final String id = sid;
+            HealthConnectManager m = hcm();
+            if (m == null) throw new IllegalStateException("Health Connect nicht verfügbar");
+            Instant st = Instant.ofEpochMilli(o.getLong("start"));
+            Instant en = st.plusSeconds(Math.max(30, o.getLong("dur")));
+            List<Record> recs = new ArrayList<>();
+            recs.add(new ExerciseSessionRecord.Builder(hcMeta(id + "-ex"), st, en, ExerciseSessionType.EXERCISE_SESSION_TYPE_ROWING_MACHINE)
+                    .setTitle(o.optString("title", "Rudern")).setNotes(o.optString("notes", "")).build());
+            double dist = o.optDouble("dist", 0), kcal = o.optDouble("kcal", 0);
+            if (dist > 0) recs.add(new DistanceRecord.Builder(hcMeta(id + "-d"), st, en, Length.fromMeters(dist)).build());
+            if (kcal > 0) recs.add(new ActiveCaloriesBurnedRecord.Builder(hcMeta(id + "-k"), st, en, Energy.fromCalories(kcal * 1000.0)).build());
+            JSONArray hr = o.optJSONArray("hr");
+            if (hr != null && hr.length() > 0) {
+                List<HeartRateRecord.HeartRateSample> l = new ArrayList<>();
+                for (int i = 0; i < hr.length(); i++) {
+                    JSONArray x = hr.getJSONArray(i);
+                    Instant t = st.plusSeconds(x.getLong(0));
+                    long bpm = x.getLong(1);
+                    if (!t.isAfter(en) && bpm > 20 && bpm < 300) l.add(new HeartRateRecord.HeartRateSample(bpm, t));
+                }
+                if (!l.isEmpty()) recs.add(new HeartRateRecord.Builder(hcMeta(id + "-hr"), st, en, l).build());
+            }
+            m.insertRecords(recs, getMainExecutor(), new OutcomeReceiver<InsertRecordsResponse, HealthConnectException>() {
+                @Override public void onResult(InsertRecordsResponse r) { js("window.onHc&&onHc(" + q(id) + ",true,'')"); }
+                @Override public void onError(HealthConnectException e) { js("window.onHc&&onHc(" + q(id) + ",false," + q(String.valueOf(e.getMessage())) + ")"); }
+            });
+        } catch (Throwable e) {
+            js("window.onHc&&onHc(" + q(sid) + ",false," + q(String.valueOf(e.getMessage())) + ")");
+        }
+    }
 
     // ------------------------------------------------------------------ Bridge
     private class Bridge {
@@ -225,6 +337,19 @@ public class MainActivity extends Activity {
                     : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER));
         }
 
+        // ---- Sprachansagen
+        @JavascriptInterface public void speak(String text, boolean flush) { h.post(() -> speakNow(text, flush)); }
+
+        // ---- Health Connect / Samsung Health
+        @JavascriptInterface public String hcState() {
+            if (hcm() == null) return "none";
+            return hcAllowed() ? "ok" : "noperm";
+        }
+
+        @JavascriptInterface public void hcRequest() { h.post(() -> requestPermissions(HC_PERMS, REQ_HC)); }
+
+        @JavascriptInterface public void hcWrite(String json) { h.post(() -> { if (Build.VERSION.SDK_INT >= 34) hcWriteNow(json); }); }
+
         // ---- Bildschirm, Vibration
         @JavascriptInterface public void keepScreen(boolean on) {
             h.post(() -> {
@@ -258,7 +383,7 @@ public class MainActivity extends Activity {
             try {
                 ContentValues cv = new ContentValues();
                 cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-                cv.put(MediaStore.MediaColumns.MIME_TYPE, "text/csv");
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, name.endsWith(".txt") ? "text/plain" : "text/csv");
                 cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/RuderWerk");
                 ContentResolver cr = getContentResolver();
                 Uri u = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);

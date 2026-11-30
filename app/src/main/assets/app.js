@@ -11,8 +11,12 @@ const LS = {
 };
 const cfg = Object.assign({
   autoConnect: true, autoStart: true, autoPause: true, keepOn: true, vibrate: true, ghost: true,
-  targetPace: 135, weekGoal: 20000, maxHr: 185, autoUpdate: true, lastRower: null, lastHr: null, mode: 'free', orient: 'auto', focus: true
+  targetPace: 135, weekGoal: 20000, maxHr: 185, autoUpdate: true, lastRower: null, lastHr: null, mode: 'free', orient: 'auto', focus: true,
+  voice: true, voiceEvery: 'd500', voiceWhat: ['pace', 'spm'], big: 'pace', custom: {n: 6, w: 'd', v: 500, rest: 90},
+  prog: null, plan: null, planDone: [], hc: false
 }, LS.get('cfg', {}));
+cfg.game = Object.assign({ghost: {D: 2000, opp: 'best'}, regatta: {D: 1000, lvl: 'mittel'}, hold: {T: 600}, watt: {}}, cfg.game || {});
+if (!cfg.prog) cfg.prog = {kind: 'quick', id: cfg.mode || 'free'};
 const saveCfg = () => LS.set('cfg', cfg);
 let toastT;
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('show'), 2600); }
@@ -63,6 +67,7 @@ window.onConn = o => {
     else { cfg.lastHr = {a: o.a, n: o.n}; if (was !== 'on') toast('Pulsgurt verbunden'); }
     saveCfg();
   }
+  if (o.s === 'on' && o.p === 'raw' && was !== 'on') toast('Unbekanntes Protokoll – der Datenrekorder zeichnet auf');
   if (o.s === 'unsupported') toast((o.n || 'Gerät') + ' liefert keine bekannten Rudergerät-Daten');
   if (o.s === 'off' && was === 'on') toast((o.role === 'hr' ? 'Pulsgurt' : 'Rudergerät') + ' getrennt');
   if (o.role === 'hr' && o.s !== 'on') delete live.hrBelt;
@@ -90,20 +95,83 @@ function renderConn() {
   renderRowState();
 }
 
-/* ---------- Training ---------- */
-const MODES = [
-  {id: 'free', l: 'Frei'}, {id: 'd500', l: '500 m', d: 500}, {id: 'd1000', l: '1.000 m', d: 1000}, {id: 'd2000', l: '2.000 m', d: 2000},
-  {id: 'd5000', l: '5.000 m', d: 5000}, {id: 't10', l: '10 min', t: 600}, {id: 't20', l: '20 min', t: 1200}, {id: 't30', l: '30 min', t: 1800}
+/* ---------- Programme: Einfach, Intervalle, Spiele, Pläne ---------- */
+const rep = (n, st) => Array.from({length: n}, () => Object.assign({}, st));
+const PG = (id, name, steps, x) => Object.assign({id, name, steps}, x || {});
+const fmtClock = v => v < 60 ? v + ' s' : v % 60 === 0 ? v / 60 + ' min' : fmtT(v);
+const QUICK = [
+  PG('free', 'Frei', [{w: null}]), PG('d500', '500 m', [{w: 'd', v: 500}]), PG('d1000', '1.000 m', [{w: 'd', v: 1000}]),
+  PG('d2000', '2.000 m', [{w: 'd', v: 2000}]), PG('d5000', '5.000 m', [{w: 'd', v: 5000}]),
+  PG('t10', '10 min', [{w: 't', v: 600}]), PG('t20', '20 min', [{w: 't', v: 1200}]), PG('t30', '30 min', [{w: 't', v: 1800}])
 ];
-const modeOf = id => MODES.find(m => m.id === id) || MODES[0];
+const INT = (id, n, w, v, rest, x) => PG(id, n + ' × ' + (w === 'd' ? fmtM(v) + ' m' : fmtClock(v)), rep(n, {w, v, rest}), Object.assign({sub: 'Pause ' + fmtClock(rest), int: 1}, x || {}));
+const INTERVALS = [
+  INT('i6x1m', 6, 't', 60, 60), INT('i10x1m', 10, 't', 60, 60), INT('i5x4m', 5, 't', 240, 120),
+  INT('i8x250', 8, 'd', 250, 60), INT('i5x500', 5, 'd', 500, 90), INT('i8x500', 8, 'd', 500, 90),
+  INT('i4x1000', 4, 'd', 1000, 180), INT('i5x1000', 5, 'd', 1000, 180), INT('i3x1500', 3, 'd', 1500, 180), INT('i3x2000', 3, 'd', 2000, 240),
+  PG('ipyr', 'Pyramide', [250, 500, 750, 1000, 750, 500, 250].map(v => ({w: 'd', v, rest: 90})), {sub: '250 → 1.000 → 250 m · Pause 1:30', int: 1}),
+  PG('itab', 'Tabata', rep(8, {w: 't', v: 20, rest: 10}), {sub: '8 × 20 s Vollgas · 10 s Pause', int: 1})
+];
+const intById = id => INTERVALS.find(x => x.id === id);
+function customProg() { const c = cfg.custom; return INT('icustom', c.n, c.w, c.v, c.rest, {sub: 'Eigenes Intervall · Pause ' + fmtClock(c.rest)}); }
+
+const GAMES = {
+  ghost: {name: 'Gegen dich selbst', sub: 'Ruder gegen dein Geisterboot – deine Bestzeit, deine letzte Fahrt oder die Zielpace.'},
+  regatta: {name: 'Regatta', sub: 'Drei Computer-Boote – Neckar, Rhein und Donau. Schaffst du Platz 1?'},
+  hold: {name: 'Pace halten', sub: 'Bleib im Korridor ±3 s um deine Zielpace. Jede Sekunde im Korridor gibt Punkte, Serien geben Bonus.'},
+  watt: {name: 'Watt-Jagd', sub: '10 Sprints à 15 s mit 45 s Pause. Deine Durchschnitts-Watt jedes Sprints werden zu Punkten.'}
+};
+function gameProg(type) {
+  const o = cfg.game[type] || {};
+  if (type === 'ghost') return PG('g:ghost:' + o.D, 'Geisterboot · ' + fmtM(o.D) + ' m', [{w: 'd', v: o.D}], {game: 'ghost'});
+  if (type === 'regatta') return PG('g:regatta:' + o.D, 'Regatta · ' + fmtM(o.D) + ' m', [{w: 'd', v: o.D}], {game: 'regatta'});
+  if (type === 'hold') return PG('g:hold:' + o.T, 'Pace halten · ' + fmtClock(o.T), [{w: 't', v: o.T}], {game: 'hold'});
+  return PG('g:watt', 'Watt-Jagd', rep(10, {w: 't', v: 15, rest: 45}), {game: 'watt', int: 1});
+}
+
+const TM = m => PG('t' + m, m + ' min ruhig', [{w: 't', v: m * 60}]);
+const DM = m => PG('d' + m, fmtM(m) + ' m', [{w: 'd', v: m}]);
+const PLANS = [
+  {id: 'start', name: 'Einsteiger', sub: '3 Wochen · 3 Einheiten pro Woche · 15–25 min',
+    weeks: [[TM(15), intById('i6x1m'), TM(15)], [TM(20), intById('i10x1m'), DM(2000)], [TM(25), intById('i5x500'), DM(3000)]]},
+  {id: '2k', name: '2.000 m schneller', sub: '4 Wochen · Intervalle und Grundlage, am Ende der 2.000-m-Test',
+    weeks: [[intById('i4x1000'), TM(30), intById('i8x500')], [intById('i3x1500'), TM(35), intById('i10x1m')], [intById('i5x1000'), TM(40), intById('ipyr')], [intById('i8x250'), TM(20), PG('test2k', '2.000 m Test', [{w: 'd', v: 2000}])]]},
+  {id: 'base', name: 'Grundlage aufbauen', sub: '6 Wochen · ruhige lange Einheiten von 20 bis 50 min',
+    weeks: [20, 25, 30, 35, 40, 45].map((m, i) => [TM(m), intById(i % 2 ? 'i4x1000' : 'i5x4m'), TM(m + 5)])},
+  {id: 'fit', name: 'Fit in 4 Wochen', sub: '4 Wochen · kurz und knackig mit Tabata, Pyramide und Strecke',
+    weeks: [[TM(20), intById('itab'), DM(3000)], [TM(25), intById('i10x1m'), DM(4000)], [TM(30), intById('itab'), DM(5000)], [TM(30), intById('ipyr'), DM(6000)]]}
+];
+const planById = id => PLANS.find(p => p.id === id);
+function planNext() {
+  const a = cfg.plan; if (!a) return null; const p = planById(a.id); if (!p) return null;
+  for (let w = 0; w < p.weeks.length; w++) for (let k = 0; k < p.weeks[w].length; k++) {
+    const key = w + '-' + k; if (!a.done[key]) return {plan: p, w, k, key, prog: p.weeks[w][k]};
+  }
+  return null;
+}
+const planTotal = p => p.weeks.reduce((a, w) => a + w.length, 0);
+
+function curProg() {
+  const c = cfg.prog || {kind: 'quick', id: 'free'};
+  if (c.kind === 'int') return intById(c.id) || QUICK[0];
+  if (c.kind === 'custom') return customProg();
+  if (c.kind === 'game') return gameProg(c.id);
+  if (c.kind === 'plan') { const n = planNext(); if (n) return Object.assign({}, n.prog, {name: n.prog.name, planKey: n.key, planId: n.plan.id}); }
+  return QUICK.find(q => q.id === c.id) || QUICK[0];
+}
+function setProg(p) { cfg.prog = p; saveCfg(); if (run.st === 'idle') newRun(); renderModes(); renderLive(); }
+
+/* ---------- Training ---------- */
 // run.st: idle | run | pause
 let run = {st: 'idle'};
 let prev = null; // letzte Rohwerte für Zuwächse
 let autoBlock = false, idleStill = 0; // nach Trainingsende erst neu automatisch starten, wenn kurz Ruhe war
 
 function newRun() {
-  run = {st: 'idle', t: 0, d: 0, strokes: 0, kcal: 0, kcalDev: null, samples: [], tAcc: 0, startAt: 0, lastTick: 0, still: 0, auto: false, mode: cfg.mode, hrs: [], pows: [], spms: []};
+  run = {st: 'idle', t: 0, d: 0, strokes: 0, kcal: 0, kcalDev: null, samples: [], tAcc: 0, startAt: 0, lastTick: 0, still: 0, auto: false,
+    prog: curProg(), step: 0, phase: 'work', sT: 0, sD: 0, restEnd: 0, reps: [], ann: {i: 0}, flags: {}, game: null};
 }
+
 newRun();
 
 /** Verrechnet neue Gerätewerte (Zuwächse bei Distanz/Zügen, robust gegen Rücksetzen am Gerät). */
@@ -133,15 +201,24 @@ function feed() {
 function startRun(auto) {
   if (run.st === 'run') return;
   autoBlock = false;
-  if (run.st === 'idle') { newRun(); run.startAt = Date.now(); }
+  if (run.st === 'idle') { newRun(); run.startAt = Date.now(); run.game = initGame(run.prog); }
   run.st = 'run'; run.auto = false; run.lastTick = performance.now(); run.still = 0;
   if (cfg.keepOn && N) N.keepScreen(true);
   if (cfg.vibrate && N) N.vibrate(60);
   if (auto) toast('Training automatisch gestartet');
+  if (run.t < 1) say(startText(run.prog), true);
   renderCtrl();
 }
-function pauseRun(auto) { if (run.st !== 'run') return; run.st = 'pause'; run.auto = !!auto; renderCtrl(); }
-function resumeRun() { if (run.st !== 'pause') return; run.st = 'run'; run.auto = false; run.lastTick = performance.now(); run.still = 0; renderCtrl(); }
+function pauseRun(auto) { if (run.st !== 'run') return; run.st = 'pause'; run.auto = !!auto; say('Pause'); renderCtrl(); }
+function resumeRun() { if (run.st !== 'pause') return; run.st = 'run'; run.auto = false; run.lastTick = performance.now(); run.still = 0; say('Weiter'); renderCtrl(); }
+
+function startText(p) {
+  if (p.game === 'ghost') return 'Los! Dein Geisterboot rudert mit.';
+  if (p.game === 'regatta') return 'Achtung, los! Regatta über ' + fmtM(p.steps[0].v) + ' Meter.';
+  if (p.game === 'hold') return 'Los! Halte deine Zielpace von ' + spokenPace(cfg.targetPace) + '.';
+  if (p.steps.length > 1) return 'Los! ' + p.name.replace('×', 'mal').replace(/ m\b/g, ' Meter').replace(/ s\b/g, ' Sekunden').replace(/ min\b/g, ' Minuten') + '. Intervall 1.';
+  return 'Training gestartet';
+}
 
 function finishRun() {
   if (run.st === 'idle') return;
@@ -149,11 +226,35 @@ function finishRun() {
   if (N) N.keepScreen(false);
   renderCtrl();
   if (r.t < 20 && r.d < 50) { newRun(); toast('Zu kurz – nicht gespeichert'); renderLive(); return; }
+  const before = trophyState().map(x => x.id);
+  const kmBefore = totalKm();
   const s = buildSession(r);
-  sessions.unshift(s); saveSessions();
-  newRun(); renderLive();
+  sessions.unshift(s);
+  // Trainingsplan abhaken
+  if (r.prog.planKey && cfg.plan && cfg.plan.id === r.prog.planId) {
+    cfg.plan.done[r.prog.planKey] = s.id;
+    const p = planById(cfg.plan.id);
+    if (Object.keys(cfg.plan.done).length >= planTotal(p)) {
+      cfg.planDone = (cfg.planDone || []).concat({id: p.id, at: Date.now()}); cfg.plan = null; cfg.prog = {kind: 'quick', id: 'free'};
+      s.planDone = p.name;
+    }
+    saveCfg();
+  }
+  s.newTrophies = trophyState().map(x => x.id).filter(id => !before.includes(id));
+  s.newStations = STATIONS.filter(st => st[0] > kmBefore && st[0] <= totalKm()).map(st => st[1]);
+  saveSessions();
+  newRun(); renderModes(); renderLive();
   if (cfg.vibrate && N) N.vibrate(220);
+  say(finishText(s), true);
+  if (cfg.hc) hcSend(s);
   openDetail(s.id, true);
+}
+function finishText(s) {
+  const L = ['Geschafft.', spokenDist(s.dist) + ' in ' + spokenClock(s.dur) + '.', 'Durchschnitt ' + spokenPace(s.pace) + '.'];
+  if (s.game) L.push(gameSpoken(s.game));
+  if (s.newTrophies.length) L.push(s.newTrophies.length === 1 ? 'Neuer Pokal: ' + trophyById(s.newTrophies[0]).n + '.' : s.newTrophies.length + ' neue Pokale.');
+  if (s.planDone) L.push('Trainingsplan abgeschlossen!');
+  return L.join(' ');
 }
 
 function buildSession(r) {
@@ -161,13 +262,46 @@ function buildSession(r) {
   const pows = S.map(x => x[3]).filter(x => x > 0), hrs = S.map(x => x[5]).filter(x => x > 0), spms = S.map(x => x[2]).filter(x => x > 0);
   const pace = r.d > 0 ? r.t / (r.d / 500) : 0;
   const kcal = r.kcalDev != null && r.kcalDev > 0 ? r.kcalDev : r.kcal;
-  return {
-    id: 's' + r.startAt, start: r.startAt, mode: r.mode, dev: conn.rower.n || (demo ? 'Demo' : ''),
+  const win = (a, b) => S.filter(x => x[0] > a && x[0] <= b);
+  const reps = r.prog.steps.length > 1 ? r.reps.map(p => { const w = win(p.t0, p.t1), t = p.t1 - p.t0, d = p.d1 - p.d0;
+    return {w: p.w, v: p.v, t: Math.round(t), d: Math.round(d), pace: d > 0 ? +(t / (d / 500)).toFixed(1) : 0,
+      spm: Math.round(avg(w.map(x => x[2]).filter(Boolean))), pw: Math.round(avg(w.map(x => x[3]).filter(Boolean))), hr: Math.round(avg(w.map(x => x[5]).filter(Boolean)))}; }) : null;
+  const s = {
+    id: 's' + r.startAt, start: r.startAt, mode: r.prog.id, prog: {id: r.prog.id, name: r.prog.name, int: !!r.prog.int, game: r.prog.game || null},
+    dev: conn.rower.n || (demo ? 'Demo' : ''),
     dur: Math.round(r.t), dist: Math.round(r.d), strokes: r.strokes,
     spm: spms.length ? +avg(spms).toFixed(1) : (r.t ? +(r.strokes / (r.t / 60)).toFixed(1) : 0),
     pace: +pace.toFixed(1), pw: Math.round(avg(pows)), pwMax: Math.round(Math.max(0, ...pows)),
     kcal: Math.round(kcal), hr: Math.round(avg(hrs)), hrMax: Math.max(0, ...hrs), note: '', s: S
   };
+  if (reps) s.reps = reps;
+  if (r.game) s.game = gameResult(r, s);
+  return s;
+}
+
+/* ---------- Intervall-Ablauf ---------- */
+function endStep() {
+  const st = run.prog.steps[run.step];
+  run.reps.push({w: st.w, v: st.v, t0: run.sT, t1: run.t, d0: run.sD, d1: run.d});
+  if (run.game && run.game.type === 'watt') {
+    const w = run.samples.filter(x => x[0] > run.sT && x[0] <= run.t).map(x => x[3]).filter(Boolean);
+    const sc = Math.round(avg(w)); run.game.score += sc; run.game.reps.push(sc);
+    say(sc + ' Watt. ' + run.game.score + ' Punkte.');
+  }
+  if (run.step >= run.prog.steps.length - 1) return finishRun();
+  if (st.rest > 0) {
+    run.phase = 'rest'; run.restEnd = run.t + st.rest;
+    if (cfg.vibrate && N) N.vibrate(300);
+    if (!(run.game && run.game.type === 'watt')) {
+      const p = run.reps[run.reps.length - 1], t = p.t1 - p.t0, d = p.d1 - p.d0;
+      say('Pause, ' + spokenClock(st.rest) + '. ' + (d > 20 ? 'Intervall ' + (run.step + 1) + ': ' + spokenPace(t / (d / 500)) + '.' : ''));
+    } else say('Pause, ' + spokenClock(st.rest) + '.');
+  } else beginStep(run.step + 1);
+}
+function beginStep(i) {
+  run.step = i; run.phase = 'work'; run.sT = run.t; run.sD = run.d; run.still = 0;
+  if (cfg.vibrate && N) N.vibrate(400);
+  say('Los! Intervall ' + (i + 1) + ' von ' + run.prog.steps.length + '.', true);
 }
 
 // Takt: Zeit hochzählen, Probe pro Sekunde, Auto-Pause, Ziel prüfen
@@ -184,25 +318,168 @@ setInterval(() => {
     if (run.tAcc >= 1) {
       run.tAcc -= 1;
       run.samples.push([Math.round(run.t), Math.round(run.d * 10) / 10, Math.round(live.spm || 0), Math.round(pw), Math.round(curPace() * 10) / 10, curHr() || 0]);
+      gameSecond();
     }
-    if (cfg.autoPause && run.still > 7 && conn.rower.s === 'on') pauseRun(true);
-    const m = modeOf(run.mode);
-    if ((m.d && run.d >= m.d) || (m.t && run.t >= m.t)) finishRun();
+    const p = run.prog, st = p.steps[run.step], multi = p.steps.length > 1;
+    if (cfg.autoPause && !multi && !p.game && run.still > 7 && conn.rower.s === 'on') pauseRun(true);
+    if (run.st === 'run') {
+      if (run.phase === 'work') {
+        stepHints(st);
+        const done = st.w === 'd' ? run.d - run.sD >= st.v : st.w === 't' ? run.t - run.sT >= st.v : false;
+        if (done) endStep(); else voiceTick();
+      } else {
+        const left = run.restEnd - run.t;
+        [10, 3, 2, 1].forEach(n => { if (n === 10 && st.rest < 30) return; if (left <= n + .1 && !run.flags['c' + run.step + n]) { run.flags['c' + run.step + n] = 1; say(n === 10 ? 'Noch 10 Sekunden' : String(n), n < 10); } });
+        if (left <= 0) beginStep(run.step + 1);
+      }
+    }
   }
   renderLive();
 }, 250);
 
+function stepHints(st) {
+  const k = 'h' + run.step;
+  if (st.w === 'd' && st.v >= 500 && st.v - (run.d - run.sD) <= 100 && !run.flags[k]) { run.flags[k] = 1; say('Noch 100 Meter!'); }
+  if (st.w === 't' && st.v >= 60 && st.v - (run.t - run.sT) <= 10 && !run.flags[k]) { run.flags[k] = 1; say('Noch 10 Sekunden!'); }
+}
+
 const curPace = () => live.pace > 0 ? live.pace : (live.power > 0 ? paceFromPow(live.power) : 0);
 const curPow = () => live.power > 0 ? live.power : (live.pace > 0 ? powFromPace(live.pace) : 0);
 const curHr = () => live.hrBelt || live.hr || 0;
+const recentPace = () => { const S = run.samples.slice(-10).map(x => x[4]).filter(Boolean); return S.length ? avg(S) : curPace(); };
 
+/* ---------- Sprachansagen ---------- */
+function say(t, now) { if (!cfg.voice || !t || !N || !N.speak) return; try { N.speak(t, !!now); } catch (e) {} }
+function spokenPace(p) { if (!p || p > 900) return ''; p = Math.round(p); const m = Math.floor(p / 60), s = p % 60; return (m === 1 ? '1 Minute' : m + ' Minuten') + (s ? ' ' + s : ''); }
+function spokenClock(v) { v = Math.round(v); const h = Math.floor(v / 3600), m = Math.floor(v % 3600 / 60), s = v % 60; const L = []; if (h) L.push(h + (h === 1 ? ' Stunde' : ' Stunden')); if (m) L.push(m + (m === 1 ? ' Minute' : ' Minuten')); if (s && !h) L.push(s + (s === 1 ? ' Sekunde' : ' Sekunden')); return L.join(' ') || '0 Sekunden'; }
+const spokenDist = d => Math.round(d) + ' Meter';
+function voiceTick() {
+  if (!cfg.voice) return;
+  const e = cfg.voiceEvery, unit = e[0], v = +e.slice(1);
+  const x = unit === 'd' ? run.d : run.t, idx = Math.floor(x / v);
+  if (idx > run.ann.i) { run.ann.i = idx; say(statusText(unit === 'd' ? spokenDist(idx * v) : spokenClock(idx * v))); }
+}
+function statusText(lead) {
+  const L = [lead + '.'], w = cfg.voiceWhat;
+  if (w.includes('pace') && recentPace()) L.push('Pace ' + spokenPace(recentPace()) + '.');
+  if (w.includes('spm') && live.spm) L.push('Schlagzahl ' + Math.round(live.spm) + '.');
+  if (w.includes('pow') && curPow()) L.push(Math.round(curPow()) + ' Watt.');
+  if (w.includes('hr') && curHr()) L.push('Puls ' + curHr() + '.');
+  if (w.includes('avg') && run.d > 50) L.push('Schnitt ' + spokenPace(run.t / (run.d / 500)) + '.');
+  const g = gameStatusSpoken(); if (g) L.push(g);
+  return L.join(' ');
+}
+
+/* ---------- Spiele ---------- */
+function bestWin(S, D) {
+  if (!S || S.length < 2 || S[S.length - 1][1] < D) return null;
+  let best = Infinity, b0 = 0, i = 0;
+  for (let j = 1; j < S.length; j++) {
+    const target = S[j][1] - D; if (target < 0) continue;
+    while (i + 1 < j && S[i + 1][1] <= target) i++;
+    const a = S[i], b = S[i + 1] || a;
+    const ti = b[1] > a[1] ? a[0] + (b[0] - a[0]) * ((target - a[1]) / (b[1] - a[1])) : a[0];
+    if (S[j][0] - ti < best) { best = S[j][0] - ti; b0 = ti; }
+  }
+  return isFinite(best) && best > 0 ? {t: best, t0: b0} : null;
+}
+function distAt(S, t) { if (!S.length) return 0; if (t <= S[0][0]) return S[0][1] * Math.max(0, t) / Math.max(1, S[0][0]); for (let i = 1; i < S.length; i++) if (S[i][0] >= t) { const a = S[i - 1], b = S[i]; return a[1] + (b[1] - a[1]) * ((t - a[0]) / Math.max(.01, b[0] - a[0])); } return S[S.length - 1][1]; }
+function timeAt(S, d) { for (let i = 1; i < S.length; i++) if (S[i][1] >= d) { const a = S[i - 1], b = S[i]; return a[0] + (b[0] - a[0]) * ((d - a[1]) / Math.max(.01, b[1] - a[1])); } return 0; }
+function ghostCurve(D, opp) {
+  if (opp === 'best') {
+    let c = null;
+    sessions.forEach(s => { const r = s.s && bestWin(s.s, D); if (r && (!c || r.t < c.T)) c = {S: s.s, t0: r.t0, T: r.t}; });
+    if (c) { const d0 = distAt(c.S, c.t0); return {f: e => Math.min(D, distAt(c.S, c.t0 + e) - d0), T: c.T, label: 'Bestzeit ' + fmtT(c.T)}; }
+  }
+  if (opp === 'last') {
+    const s = sessions.find(s => s.s && s.s.length > 5 && s.dist >= D);
+    if (s) { const T = timeAt(s.s, D); return {f: e => Math.min(D, distAt(s.s, e)), T, label: 'Letzte Fahrt ' + fmtT(T)}; }
+  }
+  const p = cfg.targetPace; return {f: e => Math.min(D, e * 500 / p), T: D / 500 * p, label: 'Zielpace ' + fmtPs(p)};
+}
+function initGame(p) {
+  if (!p.game) return null;
+  const D = p.steps[0].v, o = cfg.game[p.game] || {};
+  if (p.game === 'ghost') return {type: 'ghost', D, ghost: ghostCurve(D, o.opp), opp: o.opp};
+  if (p.game === 'regatta') {
+    const bw = sessions.reduce((a, s) => { const r = s.s && bestWin(s.s, D); return r && (!a || r.t < a) ? r.t : a; }, 0);
+    const base = (bw ? bw / (D / 500) : cfg.targetPace) + ({locker: 7, mittel: 1, stark: -4}[o.lvl] || 0);
+    return {type: 'regatta', D, lvl: o.lvl, boats: [{n: 'Neckar', p: base + 6}, {n: 'Rhein', p: base}, {n: 'Donau', p: base - 4}]};
+  }
+  if (p.game === 'hold') return {type: 'hold', band: 3, score: 0, streak: 0, bestStreak: 0, inn: 0, tot: 0};
+  if (p.game === 'watt') return {type: 'watt', score: 0, reps: []};
+  return null;
+}
+function gameSecond() {
+  const g = run.game; if (!g || g.type !== 'hold' || run.phase !== 'work') return;
+  const p = recentPace(); g.tot++;
+  if (p && Math.abs(p - cfg.targetPace) <= g.band) { g.inn++; g.streak++; g.score += 1 + Math.floor(g.streak / 30); g.bestStreak = Math.max(g.bestStreak, g.streak); }
+  else { if (g.streak >= 20) say('Korridor verlassen'); g.streak = 0; }
+}
+function placeNow(g) { const me = run.d; return 1 + g.boats.filter(b => Math.min(g.D, run.t * 500 / b.p) > me).length; }
+function gameStatusSpoken() {
+  const g = run.game; if (!g) return '';
+  if (g.type === 'ghost') { const diff = Math.round(run.d - g.ghost.f(run.t)); return diff >= 0 ? diff + ' Meter vor deinem Geist.' : -diff + ' Meter hinter deinem Geist.'; }
+  if (g.type === 'regatta') return 'Platz ' + placeNow(g) + '.';
+  if (g.type === 'hold') return Math.round(g.inn / Math.max(1, g.tot) * 100) + ' Prozent im Korridor.';
+  return '';
+}
+function gameResult(r, s) {
+  const g = r.game;
+  if (g.type === 'ghost') { const diff = g.ghost.T - r.t; return {type: 'ghost', D: g.D, won: diff > 0 && r.d >= g.D - 1, diff: +diff.toFixed(1), opp: g.ghost.label}; }
+  if (g.type === 'regatta') { const done = r.d >= g.D - 1; const place = done ? 1 + g.boats.filter(b => g.D / 500 * b.p < r.t).length : 4; return {type: 'regatta', D: g.D, lvl: g.lvl, place, of: 4, boats: g.boats.map(b => ({n: b.n, t: +(g.D / 500 * b.p).toFixed(1)}))}; }
+  if (g.type === 'hold') return {type: 'hold', score: g.score, pct: +(g.inn / Math.max(1, g.tot)).toFixed(3), streak: g.bestStreak, target: cfg.targetPace};
+  if (g.type === 'watt') return {type: 'watt', score: g.score, reps: g.reps};
+  return null;
+}
+function gameSpoken(g) {
+  if (g.type === 'ghost') return g.won ? 'Du hast deinen Geist um ' + Math.abs(g.diff).toFixed(1).replace('.', ',') + ' Sekunden geschlagen!' : 'Dein Geist war ' + Math.abs(g.diff).toFixed(1).replace('.', ',') + ' Sekunden schneller.';
+  if (g.type === 'regatta') return g.place === 1 ? 'Sieg! Platz 1.' : 'Platz ' + g.place + ' von 4.';
+  if (g.type === 'hold') return Math.round(g.pct * 100) + ' Prozent im Korridor, ' + g.score + ' Punkte.';
+  if (g.type === 'watt') return g.score + ' Punkte.';
+  return '';
+}
+function gameLine(g) {
+  if (!g) return '';
+  if (g.type === 'ghost') return (g.won ? 'Geist geschlagen · ' : 'Geist vorn · ') + (g.diff >= 0 ? '−' : '+') + Math.abs(g.diff).toFixed(1).replace('.', ',') + ' s';
+  if (g.type === 'regatta') return 'Regatta · Platz ' + g.place + ' von 4';
+  if (g.type === 'hold') return 'Pace halten · ' + Math.round(g.pct * 100) + ' % · ' + g.score + ' Punkte';
+  if (g.type === 'watt') return 'Watt-Jagd · ' + g.score + ' Punkte';
+  return '';
+}
+function renderRace() {
+  const g = run.game, el = $('#race');
+  const on = g && (g.type === 'ghost' || g.type === 'regatta') && run.st !== 'idle';
+  el.hidden = !on; document.body.classList.toggle('racing', !!on);
+  if (!on) return;
+  const lanes = g.type === 'ghost' ? [{n: 'Du', d: run.d, me: 1}, {n: 'Geist', d: g.ghost.f(run.t), gh: 1}]
+    : [{n: 'Du', d: run.d, me: 1}].concat(g.boats.map(b => ({n: b.n, d: Math.min(g.D, run.t * 500 / b.p)})));
+  const W = 300, LH = 18, H = lanes.length * LH + 4;
+  const boat = (x, y, c) => `<g transform="translate(${x},${y})"><path class="${c}" d="M-22 0h22l-4 3.4h-15z"/><path class="${c} oar" d="M-13 -5.5l3 12M-8 -5.5l3 12"/></g>`;
+  $('#race').innerHTML = `<div class="spark-h"><span>${g.type === 'ghost' ? esc(g.ghost.label) : 'Regatta · Stufe ' + g.lvl}</span><span class="muted">${g.type === 'ghost' ? (() => { const d = Math.round(run.d - g.ghost.f(run.t)); return (d >= 0 ? '+' : '−') + Math.abs(d) + ' m'; })() : 'Platz ' + placeNow(g) + ' von 4'}</span></div>
+    <svg viewBox="0 0 ${W} ${H}" class="lane">${lanes.map((l, i) => { const y = i * LH + 11, x = 52 + Math.min(1, l.d / g.D) * (W - 62); return `<path class="ln" d="M30 ${y + 4}H${W - 10}"/><text x="0" y="${y + 3}">${l.n}</text>${boat(x, y, l.me ? 'me' : l.gh ? 'gh' : 'cp')}`; }).join('')}<path class="fin" d="M${W - 10} 0V${H}"/></svg>`;
+}
+
+/* ---------- Anzeige ---------- */
+const BIG = {pace: 'Pace', pow: 'Watt', spm: 'Schlagzahl', hr: 'Puls'};
 function renderLive() {
-  const m = modeOf(run.mode);
-  $('#mPace').textContent = fmtP(curPace()).replace(/,\d$/, '');
-  $('#mTime').textContent = fmtT(m.t && run.st !== 'idle' ? m.t - run.t : run.t);
-  $('#mTime').nextElementSibling.textContent = m.t && run.st !== 'idle' ? 'Restzeit' : 'Zeit';
-  $('#mDist').textContent = fmtM(m.d && run.st !== 'idle' ? Math.max(0, m.d - run.d) : run.d);
-  $('#mDist').nextElementSibling.textContent = m.d && run.st !== 'idle' ? 'Rest-Meter' : 'Meter';
+  const p = run.prog, st = p.steps[run.step] || p.steps[0], active = run.st !== 'idle';
+  const rest = active && run.phase === 'rest';
+  const sd = active ? run.d - run.sD : 0, stt = active ? run.t - run.sT : 0;
+  // große Anzeige
+  let big, lbl;
+  if (rest) { big = fmtT(Math.max(0, run.restEnd - run.t)); lbl = 'Pause <span class="muted">· gleich Intervall ' + (run.step + 2) + '</span>'; }
+  else if (cfg.big === 'pow') { big = curPow() ? Math.round(curPow()) : '–'; lbl = 'Watt'; }
+  else if (cfg.big === 'spm') { big = live.spm ? Math.round(live.spm) : '–'; lbl = 'Schlagzahl <span class="muted">/min</span>'; }
+  else if (cfg.big === 'hr') { big = curHr() || '–'; lbl = 'Puls'; }
+  else { big = fmtP(curPace()).replace(/,\d$/, ''); lbl = 'Pace <span class="muted">/500 m</span>'; }
+  $('#mPace').textContent = big; $('#bigLbl').innerHTML = lbl;
+  $('.pace-big').classList.toggle('rest', !!rest);
+  const tLeft = st.w === 't' && active, dLeft = st.w === 'd' && active;
+  $('#mTime').textContent = fmtT(tLeft && !rest ? st.v - stt : run.t);
+  $('#mTime').nextElementSibling.textContent = tLeft && !rest ? 'Restzeit' : 'Zeit';
+  $('#mDist').textContent = fmtM(dLeft && !rest ? Math.max(0, st.v - sd) : run.d);
+  $('#mDist').nextElementSibling.textContent = dLeft && !rest ? 'Rest-Meter' : 'Meter';
   $('#mSpm').textContent = live.spm ? Math.round(live.spm) : '–';
   const pw = curPow(); $('#mPow').textContent = pw ? Math.round(pw) : '–';
   const hr = curHr(); $('#mHr').textContent = hr || '–';
@@ -210,20 +487,50 @@ function renderLive() {
   $('#mKcal').textContent = Math.round(run.kcalDev != null && run.kcalDev > 0 ? run.kcalDev : run.kcal);
   $('#mStr').textContent = run.strokes;
   $('#mAvg').textContent = run.d > 5 ? fmtPs(run.t / (run.d / 500)) : '–:––';
-  // Zielpace-Boot
-  if (cfg.ghost && run.st !== 'idle' && run.t > 3) {
-    const g = run.t * 500 / cfg.targetPace, diff = Math.round(run.d - g);
+  // Zeile unter der großen Zahl
+  const g = run.game;
+  if (g && g.type === 'hold' && active) {
+    const inBand = Math.abs(recentPace() - cfg.targetPace) <= g.band;
+    $('#ghost').innerHTML = `Korridor ${fmtPs(cfg.targetPace - g.band)}–${fmtPs(cfg.targetPace + g.band)} · <b class="${inBand ? 'ahead' : 'behind'}">${inBand ? 'drin' : 'draußen'}</b> · ${g.score} Punkte · Serie ${g.streak} s`;
+  } else if (g && g.type === 'watt' && active) {
+    $('#ghost').innerHTML = `Watt-Jagd · <b class="ahead">${g.score}</b> Punkte${g.reps.length ? ' · letzter Sprint ' + g.reps[g.reps.length - 1] + ' W' : ''}`;
+  } else if (cfg.ghost && active && run.t > 3 && !g) {
+    const gd = run.t * 500 / cfg.targetPace, diff = Math.round(run.d - gd);
     $('#ghost').innerHTML = `Ziel ${fmtPs(cfg.targetPace)}: <b class="${diff >= 0 ? 'ahead' : 'behind'}">${diff >= 0 ? '+' : '−'}${Math.abs(diff)} m</b>`;
-  } else $('#ghost').textContent = cfg.ghost ? 'Zielpace ' + fmtPs(cfg.targetPace) : '';
-  // Fortschritt
-  const gb = $('#goalBox'); gb.hidden = !(m.d || m.t);
-  if (m.d || m.t) {
-    const pc = Math.min(1, m.d ? run.d / m.d : run.t / m.t);
-    $('#goalFill').style.width = (pc * 100) + '%';
-    $('#goalTxt').textContent = m.l + ' · ' + Math.round(pc * 100) + ' %' + (run.st !== 'idle' && run.d > 20 && m.d ? ' · Prognose ' + fmtT(run.t / run.d * m.d) : run.st !== 'idle' && m.t && run.t > 20 ? ' · Prognose ' + fmtKm(run.d / run.t * m.t) : '');
+  } else $('#ghost').textContent = !active && cfg.ghost ? 'Zielpace ' + fmtPs(cfg.targetPace) + (cfg.big !== 'pace' || true ? ' · Zahl antippen wechselt die Anzeige' : '') : '';
+  // Fortschritt / Intervall-Status
+  const gb = $('#goalBox'), multi = p.steps.length > 1, has = st.w || multi;
+  gb.hidden = !has;
+  if (has) {
+    let pc, txt;
+    if (multi) {
+      const n = p.steps.length;
+      pc = rest ? 1 - (run.restEnd - run.t) / st.rest : st.w === 'd' ? sd / st.v : stt / st.v;
+      txt = esc(p.name) + ' · ' + (active ? (rest ? 'Pause nach ' : 'Intervall ') + (run.step + 1) + ' von ' + n + (rest ? '' : ' · ' + (st.w === 'd' ? fmtM(st.v) + ' m' : fmtClock(st.v))) : n + ' Intervalle · ' + esc(p.sub || ''));
+      $('#goalDots').innerHTML = p.steps.map((_, i) => `<i class="${i < run.step || (i === run.step && rest) ? 'done' : i === run.step && active ? 'cur' : ''}"></i>`).join('');
+    } else {
+      pc = st.w === 'd' ? run.d / st.v : run.t / st.v;
+      txt = esc(p.name) + ' · ' + Math.round(Math.min(1, pc) * 100) + ' %' + (active && run.d > 20 && st.w === 'd' ? ' · Prognose ' + fmtT(run.t / run.d * st.v) : active && st.w === 't' && run.t > 20 ? ' · Prognose ' + fmtKm(run.d / run.t * st.v) : '');
+      $('#goalDots').innerHTML = '';
+    }
+    $('#goalFill').style.width = (Math.max(0, Math.min(1, pc || 0)) * 100) + '%';
+    $('#goalTxt').innerHTML = txt;
   }
+  renderPlanCard();
+  renderRace();
   renderSpark();
   if (view === 'row') renderRowState();
+}
+$('.pace-big').addEventListener('click', () => {
+  const k = Object.keys(BIG), i = k.indexOf(cfg.big); cfg.big = k[(i + 1) % k.length]; saveCfg(); renderLive(); toast('Große Anzeige: ' + BIG[cfg.big]);
+});
+
+function renderPlanCard() {
+  const el = $('#planCard'), n = planNext();
+  const show = n && run.st === 'idle' && !(run.prog.planKey === n.key);
+  el.hidden = !show; if (!show) return;
+  el.innerHTML = `<div class="l"><small>Trainingsplan · ${esc(n.plan.name)} · Woche ${n.w + 1}/${n.plan.weeks.length}</small><b>Einheit ${n.k + 1}: ${esc(n.prog.name)}</b></div><button class="btn" id="planLoad">Laden</button>`;
+  $('#planLoad').onclick = () => setProg({kind: 'plan'});
 }
 
 function renderSpark() {
@@ -240,8 +547,9 @@ function renderSpark() {
 
 function renderRowState() {
   let t;
-  if (run.st === 'run') t = 'Training läuft' + (cfg.autoPause ? ' · Auto-Pause an' : '');
+  if (run.st === 'run') t = run.phase === 'rest' ? 'Pause – locker weiterrudern oder durchatmen' : 'Training läuft' + (cfg.autoPause && run.prog.steps.length === 1 && !run.prog.game ? ' · Auto-Pause an' : '') + (cfg.voice ? ' · Ansagen an' : '');
   else if (run.st === 'pause') t = run.auto ? 'Auto-Pause – einfach weiterrudern' : 'Pausiert';
+  else if (conn.rower.s === 'on' && conn.rower.p === 'raw') t = 'Unbekanntes Protokoll – der Datenrekorder zeichnet auf. Öffne ihn über „Geräte“.';
   else if (conn.rower.s === 'on' && autoBlock && cfg.autoStart) t = 'Gespeichert – kurz Ruhe, dann startet das nächste Training automatisch.';
   else if (conn.rower.s === 'on') t = cfg.autoStart ? 'Bereit – losrudern startet das Training automatisch.' : 'Bereit – tippe auf Start.';
   else if (['connecting', 'discover', 'reconnect'].includes(conn.rower.s)) t = 'Verbinde mit ' + (conn.rower.n || 'Rudergerät') + ' …';
@@ -261,11 +569,18 @@ function renderCtrl() {
 }
 
 function renderModes() {
-  $('#modes').innerHTML = MODES.map(m => `<button class="chip ${cfg.mode === m.id ? 'on' : ''}" data-m="${m.id}">${m.l}</button>`).join('');
+  const c = cfg.prog || {kind: 'quick', id: 'free'}, p = curProg();
+  const q = QUICK.map(m => `<button class="chip ${c.kind === 'quick' && c.id === m.id ? 'on' : ''}" data-m="${m.id}">${m.l || m.name}</button>`).join('');
+  const isInt = c.kind === 'int' || c.kind === 'custom', isGame = c.kind === 'game', isPlan = c.kind === 'plan' && p.planKey;
+  $('#modes').innerHTML = (isPlan ? `<button class="chip on" data-x="plan">Plan · ${esc(p.name)}</button>` : '') +
+    `<button class="chip ${isInt ? 'on' : ''}" data-x="int">${isInt ? esc(p.name) : 'Intervalle'} ▾</button><button class="chip ${isGame ? 'on' : ''}" data-x="game">${isGame ? esc(GAMES[c.id].name) : 'Spiele'} ▾</button>` + q;
 }
 $('#modes').addEventListener('click', e => {
-  const b = e.target.closest('[data-m]'); if (!b || run.st !== 'idle') return;
-  cfg.mode = b.dataset.m; saveCfg(); run.mode = cfg.mode; renderModes(); renderLive();
+  if (run.st !== 'idle') return;
+  const x = e.target.closest('[data-x]');
+  if (x) { if (x.dataset.x === 'int') openIntervals(); else if (x.dataset.x === 'game') openGames(); else show('goals'); return; }
+  const b = e.target.closest('[data-m]'); if (!b) return;
+  setProg({kind: 'quick', id: b.dataset.m});
 });
 $('#btnStart').addEventListener('click', () => {
   if (run.st === 'run') return pauseRun(false);
@@ -277,6 +592,55 @@ $('#btnStop').addEventListener('click', () => {
   const was = run.st; pauseRun(false);
   confirmBox('Training beenden?', 'Die Einheit wird gespeichert und ausgewertet.', 'Beenden & speichern', finishRun, () => { if (was === 'run') resumeRun(); });
 });
+
+/* ---------- Auswahl: Intervalle & Spiele ---------- */
+function openIntervals() {
+  const c = cfg.custom;
+  openSheet('Intervalle', `<div class="plist">${INTERVALS.map(p => `<button class="prow ${cfg.prog && cfg.prog.kind === 'int' && cfg.prog.id === p.id ? 'on' : ''}" data-int="${p.id}"><b>${esc(p.name)}</b><small>${esc(p.sub)} · ca. ${estMin(p)} min</small></button>`).join('')}</div>
+    <div class="fb-l">Eigenes Intervall</div>
+    <div class="set"><div class="l">Wiederholungen</div><div class="step"><button data-cs="n" data-dir="-1">−</button><b>${c.n} ×</b><button data-cs="n" data-dir="1">+</button></div></div>
+    <div class="set"><div class="l">Belastung<div class="chips" style="margin-top:8px"><button class="chip ${c.w === 'd' ? 'on' : ''}" data-cw="d">Meter</button><button class="chip ${c.w === 't' ? 'on' : ''}" data-cw="t">Zeit</button></div></div><div class="step"><button data-cs="v" data-dir="-1">−</button><b>${c.w === 'd' ? fmtM(c.v) + ' m' : fmtClock(c.v)}</b><button data-cs="v" data-dir="1">+</button></div></div>
+    <div class="set"><div class="l">Pause</div><div class="step"><button data-cs="rest" data-dir="-1">−</button><b>${fmtClock(c.rest)}</b><button data-cs="rest" data-dir="1">+</button></div></div>
+    <button class="btn solid wide" data-int="icustom">Eigenes Intervall wählen</button>`);
+}
+const estMin = p => Math.round(p.steps.reduce((a, s, i) => a + (s.w === 'd' ? s.v / 500 * cfg.targetPace : s.v) + (i < p.steps.length - 1 ? s.rest || 0 : 0), 0) / 60);
+$('#sheetBody').addEventListener('click', e => {
+  const i = e.target.closest('[data-int]');
+  if (i) { setProg(i.dataset.int === 'icustom' ? {kind: 'custom'} : {kind: 'int', id: i.dataset.int}); cbNo = null; closeSheet(); return toast(curProg().name + ' gewählt'); }
+  const cs = e.target.closest('[data-cs]');
+  if (cs) {
+    const c = cfg.custom, k = cs.dataset.cs, d = +cs.dataset.dir;
+    if (k === 'n') c.n = Math.min(30, Math.max(2, c.n + d));
+    if (k === 'v') c.v = c.w === 'd' ? Math.min(5000, Math.max(100, c.v + d * (c.v >= 1000 ? 250 : 50))) : Math.min(1800, Math.max(10, c.v + d * (c.v >= 120 ? 30 : 10)));
+    if (k === 'rest') c.rest = Math.min(600, Math.max(0, c.rest + d * (c.rest >= 120 ? 30 : 10)));
+    saveCfg(); return openIntervals();
+  }
+  const cw = e.target.closest('[data-cw]');
+  if (cw) { cfg.custom.w = cw.dataset.cw; cfg.custom.v = cfg.custom.w === 'd' ? 500 : 60; saveCfg(); return openIntervals(); }
+  const g = e.target.closest('[data-gsel]');
+  if (g) { setProg({kind: 'game', id: g.dataset.gsel}); cbNo = null; closeSheet(); return toast(GAMES[g.dataset.gsel].name + ' gewählt'); }
+  const go = e.target.closest('[data-gopt]');
+  if (go) { const [type, k, v] = go.dataset.gopt.split(':'); cfg.game[type][k] = isNaN(+v) ? v : +v; saveCfg(); return openGames(); }
+});
+function openGames() {
+  const o = cfg.game, chip = (type, k, v, l) => `<button class="chip ${o[type][k] === v ? 'on' : ''}" data-gopt="${type}:${k}:${v}">${l}</button>`;
+  const opt = {
+    ghost: `<div class="chips">${[500, 1000, 2000, 5000].map(D => chip('ghost', 'D', D, fmtM(D) + ' m')).join('')}</div><div class="chips">${chip('ghost', 'opp', 'best', 'Bestzeit')}${chip('ghost', 'opp', 'last', 'Letzte Fahrt')}${chip('ghost', 'opp', 'target', 'Zielpace')}</div>`,
+    regatta: `<div class="chips">${[500, 1000, 2000].map(D => chip('regatta', 'D', D, fmtM(D) + ' m')).join('')}</div><div class="chips">${chip('regatta', 'lvl', 'locker', 'Locker')}${chip('regatta', 'lvl', 'mittel', 'Mittel')}${chip('regatta', 'lvl', 'stark', 'Stark')}</div>`,
+    hold: `<div class="chips">${[300, 600, 1200].map(T => chip('hold', 'T', T, fmtClock(T))).join('')}</div>`,
+    watt: ''
+  };
+  openSheet('Spiele', Object.keys(GAMES).map(k => `<div class="game"><div class="gh"><b>${GAMES[k].name}</b>${gameRecord(k) ? `<span class="muted">${gameRecord(k)}</span>` : ''}</div><p>${GAMES[k].sub}</p>${opt[k]}<button class="btn ${cfg.prog && cfg.prog.kind === 'game' && cfg.prog.id === k ? 'solid' : ''}" data-gsel="${k}">${cfg.prog && cfg.prog.kind === 'game' && cfg.prog.id === k ? 'Gewählt' : 'Spielen'}</button></div>`).join(''));
+}
+function gameRecord(k) {
+  const G = sessions.filter(s => s.game && s.game.type === k).map(s => s.game);
+  if (!G.length) return '';
+  if (k === 'ghost') return G.filter(g => g.won).length + ' von ' + G.length + ' gewonnen';
+  if (k === 'regatta') return G.filter(g => g.place === 1).length + ' Siege · ' + G.length + ' Rennen';
+  if (k === 'hold') return 'Rekord ' + Math.max(...G.map(g => g.score)) + ' Punkte';
+  if (k === 'watt') return 'Rekord ' + Math.max(...G.map(g => g.score)) + ' Punkte';
+  return '';
+}
 
 /* ---------- Demo-Rudergerät (zum Ausprobieren ohne Gerät) ---------- */
 function startDemo() {
@@ -332,8 +696,8 @@ function renderLinked() {
   const row = (role, c) => {
     const st = {on: 'Verbunden', connecting: 'Verbinde …', discover: 'Verbinde …', reconnect: 'Verbinde erneut …'}[c.s];
     if (!st) return '';
-    const proto = {ftms: 'FTMS', c2: 'Concept2 PM5', hr: 'Pulsgurt', demo: 'Demo'}[c.p] || '';
-    return `<div class="dev fit"><span class="ic">${ICON[role === 'hr' ? 'hr' : 'rower']}</span><span class="l"><div class="n">${esc(c.n || (role === 'hr' ? 'Pulsgurt' : 'Rudergerät'))}</div><div class="p">${st}${proto ? ' · ' + proto : ''}${role === 'rower' && live.bat != null ? ' · Akku ' + live.bat + ' %' : ''}</div></span><button class="btn" data-unlink="${role}">Trennen</button></div>`;
+    const proto = {ftms: 'FTMS', c2: 'Concept2 PM5', hr: 'Pulsgurt', demo: 'Demo', raw: 'Unbekanntes Protokoll'}[c.p] || '';
+    return `<div class="dev fit"><span class="ic">${ICON[role === 'hr' ? 'hr' : 'rower']}</span><span class="l"><div class="n">${esc(c.n || (role === 'hr' ? 'Pulsgurt' : 'Rudergerät'))}</div><div class="p">${st}${proto ? ' · ' + proto : ''}${role === 'rower' && live.bat != null ? ' · Akku ' + live.bat + ' %' : ''}</div></span>${c.p === 'raw' ? '<button class="btn solid" data-rec="1" style="margin-right:6px">Rekorder</button>' : ''}<button class="btn" data-unlink="${role}">Trennen</button></div>`;
   };
   const h = row('rower', conn.rower) + row('hr', conn.hr);
   $('#linked').innerHTML = h ? '<div class="linked">' + h + '</div>' : '';
@@ -349,6 +713,7 @@ $('#scan').addEventListener('click', e => {
   if (e.target.id === 'scan') return closeScan();
   const f = e.target.closest('[data-sf]');
   if (f) { scanFilter = f.dataset.sf; $$('#scanFilter .chip').forEach(c => c.classList.toggle('on', c === f)); return renderFound(); }
+  if (e.target.closest('[data-rec]')) { closeScan(); return openRecorder(); }
   const u = e.target.closest('[data-unlink]');
   if (u) { const r = u.dataset.unlink; if (r === 'rower' && demo) stopDemo(); else if (N) N.disconnect(r); if (r === 'rower') cfg.lastRower = null; else cfg.lastHr = null; saveCfg(); return renderLinked(); }
   const d = e.target.closest('[data-dev]');
@@ -367,7 +732,7 @@ $('#scanGo').addEventListener('click', () => {
   if (btOk(true)) { found.clear(); renderFound(); N.startScan(); }
 });
 $('#demoGo').addEventListener('click', startDemo);
-window.onPerm = () => { if (!$('#scan').hidden && !scanOn && btOk(false)) N.startScan(); autoConnect(); };
+window.onPerm = () => { if (view === 'set') renderSettings(); if (!$('#scan').hidden && !scanOn && btOk(false)) N.startScan(); autoConnect(); };
 function autoConnect() {
   if (!N || !cfg.autoConnect || !btOk(false)) return;
   if (cfg.lastRower && conn.rower.s === 'off') { conn.rower = {s: 'connecting', n: cfg.lastRower.n, a: cfg.lastRower.a, p: ''}; N.connect(cfg.lastRower.a, 'rower', cfg.lastRower.n || ''); }
@@ -479,7 +844,7 @@ function isPB(s) { return BEST_D.some(D => { const t = sessBest(s, D); if (!t) r
 function renderSessList() {
   $('#sessCount').textContent = sessions.length ? sessions.length + ' gesamt' : '';
   if (!sessions.length) { $('#sessList').innerHTML = '<div class="empty">Noch keine Einheiten.<br>Verbinde dein Rudergerät und leg los.</div>'; return; }
-  $('#sessList').innerHTML = sessions.slice(0, 200).map(s => { const d = new Date(s.start); return `<button class="ses" data-open="${s.id}"><span class="d"><b>${d.getDate()}</b><small>${MON[d.getMonth()]}</small></span><span class="l"><div class="n">${fmtKm(s.dist)} · ${fmtT(s.dur)}${isPB(s) ? '<span class="pb">BESTZEIT</span>' : ''}</div><div class="p">${DOW[d.getDay()]} ${dTime(s.start)} · ${fmtPs(s.pace)} /500 m · ${Math.round(s.spm) || '–'} s/min${s.pw ? ' · ' + s.pw + ' W' : ''}${s.hr ? ' · ♥ ' + s.hr : ''}</div></span><span class="chev">›</span></button>`; }).join('');
+  $('#sessList').innerHTML = sessions.slice(0, 200).map(s => { const d = new Date(s.start); return `<button class="ses" data-open="${s.id}"><span class="d"><b>${d.getDate()}</b><small>${MON[d.getMonth()]}</small></span><span class="l"><div class="n">${fmtKm(s.dist)} · ${fmtT(s.dur)}${isPB(s) ? '<span class="pb">BESTZEIT</span>' : ''}</div>${progName(s) || s.game ? `<div class="p" style="color:var(--tx2)">${esc(s.game ? gameLine(s.game) : progName(s))}</div>` : ''}<div class="p">${DOW[d.getDay()]} ${dTime(s.start)} · ${fmtPs(s.pace)} /500 m · ${Math.round(s.spm) || '–'} s/min${s.pw ? ' · ' + s.pw + ' W' : ''}${s.hr ? ' · ♥ ' + s.hr : ''}</div></span><span class="chev">›</span></button>`; }).join('');
 }
 $('#periods').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (!b) return; period = b.dataset.p; $$('#periods .chip').forEach(c => c.classList.toggle('on', c === b)); renderStats(); });
 $('#v-stats').addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (b) openDetail(b.dataset.open); });
@@ -514,13 +879,14 @@ function openDetail(id, fresh) {
   const s = sessions.find(x => x.id === id); if (!s) return;
   detId = id;
   $('#detKicker').textContent = fresh ? 'Gespeichert · Auswertung' : 'Einheit';
-  const S = s.s || [], m = modeOf(s.mode);
+  const S = s.s || [], pn = progName(s);
   const dps = s.strokes ? s.dist / s.strokes : 0;
-  let h = `<div class="det-h">${fmtKm(s.dist)} in ${fmtT(s.dur)}</div><div class="det-s">${dDate(s.start)} · ${dTime(s.start)}${m.id !== 'free' ? ' · ' + m.l : ''}${s.dev ? ' · ' + esc(s.dev) : ''}</div>
+  let h = `<div class="det-h">${fmtKm(s.dist)} in ${fmtT(s.dur)}</div><div class="det-s">${dDate(s.start)} · ${dTime(s.start)}${pn ? ' · ' + esc(pn) : ''}${s.dev ? ' · ' + esc(s.dev) : ''}</div>
     <div class="kpi"><div class="big">${fmtP(s.pace)}<small>Ø Pace /500 m</small></div>
     <div>${Math.round(s.spm) || '–'}<small>Ø Schläge/min</small></div><div>${fmtM(s.strokes)}<small>Züge</small></div><div>${dps ? dps.toFixed(1).replace('.', ',') + ' m' : '–'}<small>Meter je Zug</small></div>
     <div>${s.pw || '–'}<small>Ø Watt</small></div><div>${s.pwMax || '–'}<small>Max. Watt</small></div><div>${s.kcal || '–'}<small>kcal</small></div>
     ${s.hr ? `<div>${s.hr}<small>Ø Puls</small></div><div>${s.hrMax}<small>Max. Puls</small></div><div>${Math.round(s.hr / cfg.maxHr * 100)} %<small>Ø der Max-HF</small></div>` : ''}</div>`;
+  h += detailExtra(s);
   // Bestzeiten dieser Einheit
   const bs = BEST_D.map(D => [D, sessBest(s, D)]).filter(x => x[1]);
   if (bs.length) h += `<div class="sec"><h2>Schnellste Abschnitte</h2>${bs.map(([D, t]) => { const pb = !sessions.some(o => o.id !== s.id && (() => { const x = sessBest(o, D); return x && x < t; })()); return `<div class="best"><div class="l">${fmtM(D)} m<small>Pace ${fmtPs(t / (D / 500))}${pb ? ' · <span style="color:var(--warm)">persönliche Bestzeit</span>' : ''}</small></div><div class="v">${fmtP(t).replace(/,\d$/, '')}</div></div>`; }).join('')}</div>`;
@@ -538,13 +904,37 @@ function openDetail(id, fresh) {
     }
   }
   h += `<div class="sec"><h2>Notiz</h2><input class="note-in" id="detNote" placeholder="z. B. Widerstand 5, locker" value="${esc(s.note || '')}"></div>`;
+  if (cfg.hc && !s.hc) h += `<button class="btn wide" id="detHc">An Samsung Health senden</button>`;
   h += `<button class="btn wide" id="detShare">Ergebnis teilen</button><button class="btn wide" id="detCsv">Messwerte als CSV speichern</button><button class="btn wide ghostb" id="detDel" style="color:var(--red);border-color:var(--line2)">Einheit löschen</button>`;
   $('#detBody').innerHTML = h; $('#detBody').scrollTop = 0;
   $('#detail').hidden = false;
   $('#detNote').addEventListener('change', e => { s.note = e.target.value.trim(); saveSessions(); });
   $('#detShare').addEventListener('click', () => shareSession(s));
+  if ($('#detHc')) $('#detHc').addEventListener('click', () => { if (!hcSend(s)) hcEnable(); });
   $('#detCsv').addEventListener('click', () => sampleCsv(s));
   $('#detDel').addEventListener('click', () => confirmBox('Einheit löschen?', 'Das lässt sich nicht rückgängig machen.', 'Löschen', () => { sessions = sessions.filter(x => x.id !== s.id); saveSessions(); closeDetail(); renderStats(); toast('Gelöscht'); }));
+}
+function progName(s) {
+  if (s.prog) return s.prog.id === 'free' ? '' : s.prog.name;
+  const q = QUICK.find(x => x.id === s.mode); return q && q.id !== 'free' ? q.name : '';
+}
+function detailExtra(s) {
+  let h = '';
+  if (s.game) {
+    const g = s.game; let body = '';
+    if (g.type === 'ghost') body = `<b>${g.won ? 'Geist geschlagen!' : 'Der Geist war schneller'}</b><small>${esc(g.opp)} · ${g.diff >= 0 ? Math.abs(g.diff).toFixed(1).replace('.', ',') + ' s schneller' : Math.abs(g.diff).toFixed(1).replace('.', ',') + ' s langsamer'}</small>`;
+    if (g.type === 'regatta') body = `<b>Platz ${g.place} von 4</b><small>Stufe ${g.lvl} · ${g.boats.map(b => b.n + ' ' + fmtT(b.t)).join(' · ')}</small>`;
+    if (g.type === 'hold') body = `<b>${g.score} Punkte · ${Math.round(g.pct * 100)} % im Korridor</b><small>Zielpace ${fmtPs(g.target)} ±3 s · längste Serie ${g.streak} s</small>`;
+    if (g.type === 'watt') body = `<b>${g.score} Punkte</b><small>Sprints: ${g.reps.join(' · ')} W</small>`;
+    h += `<div class="gcard ${g.type === 'ghost' && g.won || g.type === 'regatta' && g.place === 1 ? 'win' : ''}">${cupSvg(g.type === 'regatta' ? ['#d4af37', '#c9c9c9', '#b0835a', '#555'][g.place - 1] : '#d4af37', g.type === 'ghost' && !g.won || g.type === 'regatta' && g.place === 4)}<div>${body}</div></div>`;
+  }
+  const nt = s.newTrophies || [];
+  if (nt.length || (s.newStations || []).length || s.planDone) h += `<div class="sec"><h2>Neu erreicht</h2>${nt.map(id => { const t = trophyById(id); return `<div class="nt">${cupSvg(TIER[t.t].c)}<div><b>${t.n}</b><small>${t.d} · ${TIER[t.t].n} · +${TIER[t.t].xp} XP</small></div></div>`; }).join('')}${(s.newStations || []).map(n => `<div class="best"><div class="l">Rhein-Reise<small>${esc(n)} erreicht</small></div></div>`).join('')}${s.planDone ? `<div class="best"><div class="l">Trainingsplan geschafft<small>${esc(s.planDone)}</small></div></div>` : ''}</div>`;
+  if (s.reps && s.reps.length) {
+    const ps = s.reps.filter(x => x.pace).map(x => x.pace), fast = Math.min(...ps);
+    h += `<div class="sec"><h2>Intervalle <span class="muted">${s.reps.length} Wiederholungen</span></h2><table class="tbl"><tr><th>#</th><th>Strecke</th><th>Zeit</th><th>Pace</th><th>s/min</th><th>Watt</th>${s.hr ? '<th>Puls</th>' : ''}</tr>${s.reps.map((x, i) => `<tr class="${x.pace === fast ? 'fast' : ''}"><td>${i + 1}</td><td>${fmtM(x.d)} m</td><td>${fmtT(x.t)}</td><td>${fmtPs(x.pace)}</td><td>${x.spm || '–'}</td><td>${x.pw || '–'}</td>${s.hr ? `<td>${x.hr || '–'}</td>` : ''}</tr>`).join('')}</table></div>`;
+  }
+  return h;
 }
 function smooth(S, w) { return S.map((x, i) => { const win = S.slice(Math.max(0, i - w), i + w + 1).map(y => y[4]).filter(Boolean); return [x[0], win.length ? avg(win) : 0]; }); }
 function smoothIdx(S, k, w) { return S.map((x, i) => { const win = S.slice(Math.max(0, i - w), i + w + 1).map(y => y[k]).filter(Boolean); return [x[0], win.length ? avg(win) : 0]; }); }
@@ -567,12 +957,217 @@ function shareSession(s) {
   if (N) N.share('RuderWerk', L.join('\n')); else toast('Teilen nur in der App');
 }
 
+/* ---------- Erfolge: Pokale, Level, Rhein-Reise, Pläne ---------- */
+const TIER = {b: {n: 'Bronze', c: '#b0835a', xp: 100}, s: {n: 'Silber', c: '#c9c9c9', xp: 250}, g: {n: 'Gold', c: '#d4af37', xp: 500}};
+const TROPHIES = [
+  ['first', 'Erster Zug', 'Die erste Einheit gerudert', 'b', a => a.count >= 1],
+  ['c10', 'Dranbleiber', '10 Einheiten', 'b', a => a.count >= 10],
+  ['c25', 'Stammgast', '25 Einheiten', 's', a => a.count >= 25],
+  ['c50', 'Ruderherz', '50 Einheiten', 's', a => a.count >= 50],
+  ['c100', 'Hundert Fahrten', '100 Einheiten', 'g', a => a.count >= 100],
+  ['k10', '10 Kilometer', '10 km insgesamt', 'b', a => a.km >= 10],
+  ['k50', '50 Kilometer', '50 km insgesamt', 'b', a => a.km >= 50],
+  ['k100', '100 Kilometer', '100 km insgesamt', 's', a => a.km >= 100],
+  ['k250', '250 Kilometer', '250 km insgesamt', 's', a => a.km >= 250],
+  ['k500', '500 Kilometer', '500 km insgesamt', 'g', a => a.km >= 500],
+  ['k1000', '1.000 Kilometer', '1.000 km insgesamt', 'g', a => a.km >= 1000],
+  ['d5', '5 km am Stück', 'Eine Einheit mit mindestens 5.000 m', 'b', a => a.maxDist >= 5000],
+  ['d10', '10 km am Stück', 'Eine Einheit mit mindestens 10.000 m', 's', a => a.maxDist >= 10000],
+  ['hm', 'Halbmarathon', '21.097 m in einer Einheit', 'g', a => a.maxDist >= 21097],
+  ['mar', 'Marathon', '42.195 m in einer Einheit', 'g', a => a.maxDist >= 42195],
+  ['m30', 'Halbe Stunde', '30 Minuten am Stück', 'b', a => a.maxDur >= 1800],
+  ['m60', 'Stundenruderer', '60 Minuten am Stück', 's', a => a.maxDur >= 3600],
+  ['2k9', '2.000 m unter 9:00', 'Schnellste 2.000 m unter 9 Minuten', 'b', a => a.b2k && a.b2k < 540],
+  ['2k8', '2.000 m unter 8:00', 'Schnellste 2.000 m unter 8 Minuten', 's', a => a.b2k && a.b2k < 480],
+  ['2k75', '2.000 m unter 7:30', 'Schnellste 2.000 m unter 7:30', 'g', a => a.b2k && a.b2k < 450],
+  ['2k7', '2.000 m unter 7:00', 'Schnellste 2.000 m unter 7 Minuten', 'g', a => a.b2k && a.b2k < 420],
+  ['5h2', '500 m unter 2:00', 'Schnellste 500 m unter 2 Minuten', 'b', a => a.b500 && a.b500 < 120],
+  ['5h145', '500 m unter 1:45', 'Schnellste 500 m unter 1:45', 's', a => a.b500 && a.b500 < 105],
+  ['5h135', '500 m unter 1:35', 'Schnellste 500 m unter 1:35', 'g', a => a.b500 && a.b500 < 95],
+  ['s3', '3 Tage in Folge', 'An drei Tagen hintereinander gerudert', 'b', a => a.dayStreak >= 3],
+  ['s7', 'Eine Woche durch', 'Sieben Tage hintereinander gerudert', 'g', a => a.dayStreak >= 7],
+  ['w1', 'Wochenziel', 'Ein Wochenziel geschafft', 'b', a => a.weekStreak >= 1],
+  ['w4', 'Vier Wochen stark', '4 Wochen in Folge das Wochenziel', 's', a => a.weekStreak >= 4],
+  ['w12', 'Ein Quartal stark', '12 Wochen in Folge das Wochenziel', 'g', a => a.weekStreak >= 12],
+  ['i1', 'Intervall-Start', 'Die erste Intervall-Einheit', 'b', a => a.ints >= 1],
+  ['i10', 'Intervall-Profi', '10 Intervall-Einheiten', 's', a => a.ints >= 10],
+  ['gh1', 'Geist besiegt', 'Das Geisterboot geschlagen', 'b', a => a.ghostWins >= 1],
+  ['gh5', 'Geisterjäger', '5-mal das Geisterboot geschlagen', 's', a => a.ghostWins >= 5],
+  ['rg1', 'Regatta-Sieg', 'Platz 1 in einer Regatta', 's', a => a.regWins >= 1],
+  ['rgs', 'Regatta-Champion', 'Regatta-Sieg auf Stufe „Stark“', 'g', a => a.regStrong >= 1],
+  ['ho', 'Taktgefühl', '90 % im Pace-Korridor', 's', a => a.holdBest >= .9],
+  ['wa', 'Watt-Jäger', '2.000 Punkte in der Watt-Jagd', 's', a => a.wattBest >= 2000],
+  ['ear', 'Frühaufsteher', 'Vor 7 Uhr gerudert', 'b', a => a.early],
+  ['nig', 'Nachteule', 'Nach 22 Uhr gerudert', 'b', a => a.night],
+  ['rbs', 'Basel erreicht', 'Rhein-Reise: 166 km bis Basel', 's', a => a.km >= 166],
+  ['rkn', 'Köln erreicht', 'Rhein-Reise: 688 km bis Köln', 'g', a => a.km >= 688],
+  ['rns', 'Nordsee!', 'Rhein-Reise: Konstanz bis zur Nordsee', 'g', a => a.km >= 1032],
+  ['plan', 'Planerfüller', 'Einen Trainingsplan abgeschlossen', 'g', a => a.plans >= 1]
+].map(([id, n, d, t, f]) => ({id, n, d, t, f}));
+const trophyById = id => TROPHIES.find(t => t.id === id) || {n: id, d: '', t: 'b'};
+const STATIONS = [[0, 'Konstanz'], [45, 'Schaffhausen · Rheinfall'], [166, 'Basel'], [226, 'Breisach'], [294, 'Straßburg'], [362, 'Karlsruhe'], [424, 'Mannheim'], [498, 'Mainz'], [554, 'Loreley'], [591, 'Koblenz'], [655, 'Bonn'], [688, 'Köln'], [744, 'Düsseldorf'], [780, 'Duisburg'], [852, 'Emmerich'], [1000, 'Rotterdam'], [1032, 'Hoek van Holland · Nordsee']];
+const totalKm = () => sessions.reduce((a, s) => a + (s.dist || 0), 0) / 1000;
+const dayKey = t => { const d = new Date(t); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
+const weekKey = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
+
+/** Geht alle Einheiten chronologisch durch und merkt sich, wann jeder Pokal erreicht wurde. */
+function trophyState() {
+  const asc = sessions.slice().sort((a, b) => a.start - b.start);
+  const a = {count: 0, km: 0, maxDist: 0, maxDur: 0, b2k: 0, b500: 0, dayStreak: 0, weekStreak: 0, ints: 0, ghostWins: 0, regWins: 0, regStrong: 0, holdBest: 0, wattBest: 0, early: false, night: false, plans: 0};
+  const days = new Set(), weeks = {}, got = {};
+  const plans = (cfg.planDone || []).slice().sort((x, y) => x.at - y.at);
+  const check = (at, sid) => TROPHIES.forEach(t => { if (!got[t.id] && t.f(a)) got[t.id] = {id: t.id, at, sid}; });
+  asc.forEach(s => {
+    a.count++; a.km += (s.dist || 0) / 1000; a.maxDist = Math.max(a.maxDist, s.dist || 0); a.maxDur = Math.max(a.maxDur, s.dur || 0);
+    const b2 = sessBest(s, 2000), b5 = sessBest(s, 500);
+    if (b2 && (!a.b2k || b2 < a.b2k)) a.b2k = b2; if (b5 && (!a.b500 || b5 < a.b500)) a.b500 = b5;
+    const h = new Date(s.start).getHours(); if (h < 7) a.early = true; if (h >= 22) a.night = true;
+    if (s.prog && s.prog.int && !s.prog.game) a.ints++;
+    const g = s.game;
+    if (g) { if (g.type === 'ghost' && g.won) a.ghostWins++; if (g.type === 'regatta' && g.place === 1) { a.regWins++; if (g.lvl === 'stark') a.regStrong++; } if (g.type === 'hold') a.holdBest = Math.max(a.holdBest, g.pct); if (g.type === 'watt') a.wattBest = Math.max(a.wattBest, g.score); }
+    // Tagesserie
+    const dk = dayKey(s.start); days.add(dk);
+    let n = 0, d = new Date(s.start); d.setHours(12); while (days.has(dayKey(d))) { n++; d.setDate(d.getDate() - 1); } a.dayStreak = Math.max(a.dayStreak, n);
+    // Wochenserie
+    const wk = weekKey(s.start); weeks[wk] = (weeks[wk] || 0) + (s.dist || 0);
+    let m = 0, w = wk; while (weeks[w] >= cfg.weekGoal) { m++; w -= 7 * 864e5; const dd = new Date(w + 12 * 36e5); w = weekKey(dd); } a.weekStreak = Math.max(a.weekStreak, m);
+    a.plans = plans.filter(p => p.at <= s.start + 6 * 36e5).length;
+    check(s.start, s.id);
+  });
+  if (plans.length) { a.plans = plans.length; check(plans[plans.length - 1].at, null); }
+  return Object.values(got);
+}
+function levelInfo(tr) {
+  const xp = Math.round(totalKm() * 100 + tr.reduce((s, t) => s + TIER[trophyById(t.id).t].xp, 0));
+  const lvl = Math.floor(Math.sqrt(xp / 300)) + 1, lo = 300 * (lvl - 1) ** 2, hi = 300 * lvl ** 2;
+  const titles = [[1, 'Neuling'], [3, 'Freizeitruderer'], [6, 'Vereinsruderer'], [10, 'Regattaruderer'], [15, 'Bootsführer'], [20, 'Schlagmann'], [30, 'Olympia-Kader']];
+  const title = titles.filter(x => lvl >= x[0]).pop()[1];
+  return {xp, lvl, lo, hi, title};
+}
+function curStreaks() {
+  const days = new Set(sessions.map(s => dayKey(s.start)));
+  let ds = 0; const d = new Date(); d.setHours(12); if (!days.has(dayKey(d))) d.setDate(d.getDate() - 1);
+  while (days.has(dayKey(d))) { ds++; d.setDate(d.getDate() - 1); }
+  const weeks = {}; sessions.forEach(s => { const k = weekKey(s.start); weeks[k] = (weeks[k] || 0) + s.dist; });
+  let ws = 0, w = weekKey(Date.now()); if (!(weeks[w] >= cfg.weekGoal)) w = weekKey(w - 3 * 864e5);
+  while (weeks[w] >= cfg.weekGoal) { ws++; w = weekKey(w - 3 * 864e5); }
+  return {ds, ws};
+}
+const cupSvg = (c, locked) => `<svg viewBox="0 0 40 40" class="cup ${locked ? 'lock' : ''}"><path d="M13 8h14v8a7 7 0 0 1-14 0z" style="${locked ? '' : 'fill:' + c + ';stroke:' + c}"/><path d="M13 11H9a4 4 0 0 0 4 6M27 11h4a4 4 0 0 1-4 6M20 23v5M15 33h10M17 33l1-5h4l1 5" style="${locked ? '' : 'stroke:' + c}"/></svg>`;
+
+function renderGoals() {
+  const tr = trophyState(), L = levelInfo(tr), st = curStreaks(), km = totalKm();
+  $('#lvl').innerHTML = `<div class="lv"><div class="lv-n"><small>Level</small>${L.lvl}</div><div class="lv-r"><b>${L.title}</b><div class="goal-bar"><i style="width:${(L.xp - L.lo) / (L.hi - L.lo) * 100}%"></i></div><small>${fmtM(L.xp)} XP · noch ${fmtM(L.hi - L.xp)} bis Level ${L.lvl + 1}</small></div></div>
+    <div class="stats"><div>${st.ds}<small>Tage in Folge</small></div><div>${st.ws}<small>Wochen Ziel in Folge</small></div><div>${tr.length}/${TROPHIES.length}<small>Pokale</small></div></div>`;
+  // Rhein-Reise
+  const lap = Math.floor(km / 1032), pos = km - lap * 1032;
+  const nx = STATIONS.find(s => s[0] > pos) || STATIONS[STATIONS.length - 1], pv = STATIONS.filter(s => s[0] <= pos).pop();
+  $('#rhine').innerHTML = `<div class="rh-t"><b>km ${pos.toFixed(1).replace('.', ',')}</b> von 1.032${lap ? ' · Runde ' + (lap + 1) : ''}<small>${pos >= 1032 ? 'An der Nordsee angekommen!' : 'Zwischen ' + pv[1] + ' und ' + nx[1] + ' · noch ' + (nx[0] - pos).toFixed(1).replace('.', ',') + ' km'}</small></div>
+    <svg viewBox="0 0 320 64" class="rh"><path class="rl" d="${Array.from({length: 78}, (_, i) => (i ? 'L' : 'M') + (6 + i * 4) + ' ' + rhY(6 + i * 4).toFixed(1)).join('')}"/>
+    ${STATIONS.map(s => { const x = 6 + s[0] / 1032 * 308; return `<circle class="${s[0] <= pos ? 'on' : ''}" cx="${x}" cy="${rhY(x)}" r="${s === nx ? 3.4 : 2.2}"/>`; }).join('')}
+    <circle class="me" cx="${6 + pos / 1032 * 308}" cy="${rhY(6 + pos / 1032 * 308)}" r="5"/></svg>
+    <div class="rh-l">${STATIONS.filter(s => s[0] > pos).slice(0, 3).map(s => `<span>${s[1]}<small>in ${(s[0] - pos).toFixed(0)} km</small></span>`).join('')}</div>`;
+  renderPlans();
+  // Pokale
+  const gotIds = Object.fromEntries(tr.map(t => [t.id, t]));
+  $('#cups').innerHTML = TROPHIES.map(t => { const g = gotIds[t.id]; return `<button class="cupb ${g ? '' : 'lock'}" data-cup="${t.id}">${cupSvg(TIER[t.t].c, !g)}<span>${t.n}</span></button>`; }).join('');
+  // Spiele-Rekorde
+  $('#records').innerHTML = Object.keys(GAMES).map(k => `<div class="best"><div class="l">${GAMES[k].name}<small>${gameRecord(k) || 'noch nicht gespielt'}</small></div><button class="btn" data-play="${k}">Spielen</button></div>`).join('');
+}
+function rhY(x) { // folgt der Flusslinie im SVG
+  const t = (x - 6) / 308;
+  return 32 + Math.sin(t * Math.PI * 3) * -11;
+}
+$('#v-goals').addEventListener('click', e => {
+  const c = e.target.closest('[data-cup]');
+  if (c) { const t = trophyById(c.dataset.cup), g = trophyState().find(x => x.id === t.id); return openSheet(t.n, `<div class="cupbig">${cupSvg(TIER[t.t].c, !g)}</div><p style="text-align:center">${t.d}<br><span class="muted">${TIER[t.t].n} · ${TIER[t.t].xp} XP</span><br>${g ? 'Erreicht am ' + dDate(g.at) : '<span class="muted">Noch nicht erreicht</span>'}</p>${g && g.sid ? `<button class="btn wide" data-opensess="${g.sid}">Zur Einheit</button>` : ''}`); }
+  const pl = e.target.closest('[data-play]'); if (pl) { setProg({kind: 'game', id: pl.dataset.play}); show('row'); return toast(GAMES[pl.dataset.play].name + ' gewählt'); }
+  const ps = e.target.closest('[data-pstart]');
+  if (ps) { const go = () => { cfg.plan = {id: ps.dataset.pstart, start: Date.now(), done: {}}; saveCfg(); setProg({kind: 'plan'}); renderGoals(); toast('Plan gestartet – die nächste Einheit ist geladen'); }; return cfg.plan ? confirmBox('Plan wechseln?', 'Der Fortschritt im aktuellen Plan geht verloren.', 'Wechseln', go) : go(); }
+  if (e.target.closest('#planStop')) return confirmBox('Plan beenden?', 'Dein Fortschritt in diesem Plan wird gelöscht.', 'Beenden', () => { cfg.plan = null; if (cfg.prog && cfg.prog.kind === 'plan') cfg.prog = {kind: 'quick', id: 'free'}; saveCfg(); newRun(); renderModes(); renderGoals(); });
+  if (e.target.closest('#planLoad2')) { setProg({kind: 'plan'}); show('row'); }
+});
+$('#sheetBody').addEventListener('click', e => { const o = e.target.closest('[data-opensess]'); if (o) { cbNo = null; closeSheet(); openDetail(o.dataset.opensess); } });
+function renderPlans() {
+  const a = cfg.plan, p = a && planById(a.id), n = planNext();
+  let h = '';
+  if (p) {
+    h += `<div class="plan-act"><div class="gh"><b>${p.name}</b><span class="muted">${Object.keys(a.done).length} von ${planTotal(p)}</span></div>
+      <div class="pweeks">${p.weeks.map((w, wi) => `<div><small>W${wi + 1}</small>${w.map((x, k) => `<i class="${a.done[wi + '-' + k] ? 'done' : n && n.key === wi + '-' + k ? 'cur' : ''}" title="${esc(x.name)}"></i>`).join('')}</div>`).join('')}</div>
+      ${n ? `<div class="set"><div class="l">Als Nächstes<small>Woche ${n.w + 1} · Einheit ${n.k + 1}: ${esc(n.prog.name)}</small></div><button class="btn solid" id="planLoad2">Laden</button></div>` : ''}
+      <button class="btn wide ghostb" id="planStop">Plan beenden</button></div>`;
+  }
+  h += PLANS.filter(x => !p || x.id !== p.id).map(x => `<div class="best"><div class="l">${x.name}<small>${x.sub}${(cfg.planDone || []).some(d => d.id === x.id) ? ' · <span style="color:var(--warm)">abgeschlossen</span>' : ''}</small></div><button class="btn" data-pstart="${x.id}">Starten</button></div>`).join('');
+  $('#plans').innerHTML = h;
+}
+
+/* ---------- Samsung Health (über Health Connect) ---------- */
+function hcSend(s) {
+  if (!N || !N.hcState || N.hcState() !== 'ok') return false;
+  const hr = (s.s || []).filter((x, i) => x[5] > 0 && i % 5 === 0).map(x => [x[0], x[5]]);
+  N.hcWrite(JSON.stringify({id: s.id, start: s.start, dur: s.dur, dist: s.dist, kcal: s.kcal, title: 'Rudern · ' + (s.prog ? s.prog.name : 'RuderWerk'), notes: fmtKm(s.dist) + ' · Ø ' + fmtPs(s.pace) + ' /500 m', hr}));
+  return true;
+}
+let hcQueue = [];
+window.onHc = (id, ok, msg) => {
+  const s = sessions.find(x => x.id === id);
+  if (s && ok) { s.hc = 1; saveSessions(); }
+  if (hcQueue.length) { const n = hcQueue.shift(); hcSend(n); if (!hcQueue.length) toast('Alle Einheiten an Samsung Health übertragen'); return; }
+  toast(ok ? 'An Samsung Health übertragen' : 'Samsung Health: ' + (msg || 'Fehler'));
+  if (view === 'set') renderSettings();
+};
+function hcSyncAll() {
+  const st = N && N.hcState ? N.hcState() : 'none';
+  if (st !== 'ok') return hcEnable();
+  hcQueue = sessions.filter(s => !s.hc).slice().reverse();
+  if (!hcQueue.length) return toast('Alles schon übertragen');
+  toast(hcQueue.length + ' Einheiten werden übertragen …'); hcSend(hcQueue.shift());
+}
+function hcEnable() {
+  const st = N && N.hcState ? N.hcState() : 'none';
+  if (st === 'none') { cfg.hc = false; saveCfg(); renderSettings(); return toast('Health Connect gibt es erst ab Android 14'); }
+  if (st === 'noperm') N.hcRequest();
+}
+
+/* ---------- Datenrekorder für unbekannte Geräte ---------- */
+const rec = {t0: 0, lines: [], chars: {}, info: {}, services: []};
+window.onRaw = o => {
+  if (!rec.t0) rec.t0 = Date.now();
+  const c = rec.chars[o.u] = rec.chars[o.u] || {n: 0, last: '', p: o.p || ''}; c.n++; c.last = o.h;
+  if (rec.lines.length < 20000) rec.lines.push(((Date.now() - rec.t0) / 1000).toFixed(2) + ' ' + o.u + ' ' + o.h);
+  if (!$('#sheet').hidden && $('#recLive')) renderRecLive();
+};
+window.onInfo = o => { rec.info[o.k] = o.v; };
+window.onServices = o => { rec.services = o.list || []; };
+function openRecorder() {
+  openSheet('Datenrekorder', `<p>Dein Gerät spricht kein bekanntes Protokoll. RuderWerk zeichnet alles auf, was es sendet. So geht’s:</p>
+    <ol class="ds" style="padding-left:18px;margin:0"><li>1 Minute ruhig rudern, dann 30 Sekunden schnell, dann 20 Sekunden stoppen.</li><li>Merke dir die Werte am Display deines Geräts (Meter, Zeit, Schlagzahl).</li><li>„Aufnahme teilen“ tippen und mir schicken – ich baue dann dein Gerät in RuderWerk ein.</li></ol>
+    <div class="fb-l">Gerät</div><div class="muted" style="font-size:13px;line-height:1.5">${esc(conn.rower.n || '–')} · ${esc(conn.rower.a || '')}${Object.keys(rec.info).map(k => '<br>' + esc(k) + ': ' + esc(rec.info[k])).join('')}</div>
+    <div class="fb-l">Live-Daten <span class="muted" id="recCount"></span></div><div id="recLive"></div>
+    <button class="btn solid wide" id="recShare">Aufnahme teilen</button><button class="btn wide" id="recSave">Als Datei speichern</button><button class="btn wide ghostb" id="recClear">Aufnahme leeren</button>`);
+  renderRecLive();
+  $('#recShare').onclick = () => { if (N) N.share('RuderWerk Datenrekorder', recText(2500)); };
+  $('#recSave').onclick = () => saveFile('ruderwerk-rekorder-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.txt', recText(20000));
+  $('#recClear').onclick = () => { rec.lines = []; rec.t0 = 0; Object.values(rec.chars).forEach(c => c.n = 0); renderRecLive(); };
+}
+function renderRecLive() {
+  const k = Object.keys(rec.chars);
+  $('#recCount').textContent = rec.lines.length + ' Pakete';
+  $('#recLive').innerHTML = k.length ? k.map(u => `<div class="rc"><b>${esc(u)}</b><small>${rec.chars[u].n} × · ${esc(rec.chars[u].p)}</small><code>${esc(rec.chars[u].last)}</code></div>`).join('') : '<div class="empty">Noch keine Daten – einfach losrudern.</div>';
+}
+function recText(max) {
+  const L = ['RuderWerk ' + VER + ' – Datenrekorder', 'Gerät: ' + (conn.rower.n || '') + ' ' + (conn.rower.a || ''), 'Telefon: ' + devInfo()];
+  Object.keys(rec.info).forEach(k => L.push(k + ': ' + rec.info[k]));
+  L.push('', 'Dienste:'); rec.services.forEach(s => L.push('  ' + s));
+  L.push('', 'Zeit_s Merkmal Daten(hex)'); return L.concat(rec.lines.slice(-max)).join('\n');
+}
+
 /* ---------- CSV ---------- */
 const CSV_HEAD = 'Datum;Uhrzeit;Dauer_s;Meter;Pace_500m_s;Schlagzahl;Zuege;Watt_Schnitt;Watt_Max;kcal;Puls_Schnitt;Puls_Max;Modus;Geraet;Notiz';
 const num = v => String(v == null ? '' : v).replace('.', ',');
 function exportCsv() {
   if (!sessions.length) return toast('Noch keine Einheiten');
-  const rows = sessions.map(s => { const d = new Date(s.start); return [d.toLocaleDateString('de-DE'), dTime(s.start), s.dur, s.dist, num(s.pace), num(s.spm), s.strokes, s.pw, s.pwMax, s.kcal, s.hr, s.hrMax, s.mode, '"' + (s.dev || '').replace(/"/g, '') + '"', '"' + (s.note || '').replace(/"/g, "'") + '"'].join(';'); });
+  const rows = sessions.map(s => { const d = new Date(s.start); return [d.toLocaleDateString('de-DE'), dTime(s.start), s.dur, s.dist, num(s.pace), num(s.spm), s.strokes, s.pw, s.pwMax, s.kcal, s.hr, s.hrMax, '"' + (s.prog ? s.prog.name : s.mode) + '"', '"' + (s.dev || '').replace(/"/g, '') + '"', '"' + (s.note || '').replace(/"/g, "'") + '"'].join(';'); });
   saveFile('ruderwerk-einheiten-' + new Date().toISOString().slice(0, 10) + '.csv', [CSV_HEAD].concat(rows).join('\n'));
 }
 function sampleCsv(s) {
@@ -627,6 +1222,12 @@ function renderSettings() {
     <div class="set"><div class="l">Rudergerät<small>${conn.rower.s === 'on' ? 'Verbunden: ' + esc(conn.rower.n) : cfg.lastRower ? 'Zuletzt: ' + esc(cfg.lastRower.n || cfg.lastRower.a) : 'Noch keins verbunden'}</small></div><button class="btn" id="sOpenScan">Suchen</button></div>
     ${!perm ? `<div class="set"><div class="l">Bluetooth-Erlaubnis fehlt<small>„Geräte in der Nähe“ wird für die Suche gebraucht.</small></div><button class="btn" id="sPerm">Erlauben</button></div>` : bt === 'off' ? `<div class="set"><div class="l">Bluetooth ist aus</div><button class="btn" id="sBt">Einschalten</button></div>` : ''}
     ${sw('autoConnect', 'Automatisch verbinden', 'Beim Öffnen mit dem zuletzt genutzten Rudergerät und Pulsgurt')}
+    <div class="set"><div class="l">Datenrekorder<small>Für Geräte ohne FTMS: zeichnet die Rohdaten auf, damit dein Gerät eingebaut werden kann${rec.lines.length ? ' · ' + rec.lines.length + ' Pakete' : ''}</small></div><button class="btn" id="sRec">Öffnen</button></div>
+    <div class="sec-t">Sprachansagen</div>
+    ${sw('voice', 'Ansagen', 'Zwischenstände, Intervalle, Spiele und Ergebnis – Musik wird kurz leiser')}
+    <div class="set"><div class="l">Wie oft<div class="chips" style="margin-top:8px">${[['d250', '250 m'], ['d500', '500 m'], ['d1000', '1.000 m'], ['t60', '1 min'], ['t120', '2 min'], ['t300', '5 min']].map(([k, l]) => `<button class="chip ${cfg.voiceEvery === k ? 'on' : ''}" data-ve="${k}">${l}</button>`).join('')}</div></div></div>
+    <div class="set"><div class="l">Was<div class="chips" style="margin-top:8px">${[['pace', 'Pace'], ['avg', 'Ø Pace'], ['spm', 'Schlagzahl'], ['pow', 'Watt'], ['hr', 'Puls']].map(([k, l]) => `<button class="chip ${cfg.voiceWhat.includes(k) ? 'on' : ''}" data-vw="${k}">${l}</button>`).join('')}</div></div></div>
+    <div class="set"><div class="l">Probe hören</div><button class="btn" id="sVoice">Abspielen</button></div>
     <div class="sec-t">Training</div>
     ${sw('autoStart', 'Automatisch starten', 'Training beginnt mit dem ersten Zug')}
     ${sw('autoPause', 'Auto-Pause', 'Pausiert nach 7 Sekunden ohne Zug, weiter beim nächsten Zug')}
@@ -637,9 +1238,13 @@ function renderSettings() {
     <div class="sec-t">Anzeige</div>
     <div class="set"><div class="l">Ausrichtung<small>Automatisch folgt der Drehsperre deines Handys</small></div></div>
     <div class="chips" style="margin:0 0 12px">${[['auto', 'Automatisch'], ['portrait', 'Hochformat'], ['landscape', 'Querformat']].map(([k, l]) => `<button class="chip ${cfg.orient === k ? 'on' : ''}" data-or="${k}">${l}</button>`).join('')}</div>
-    ${sw('focus', 'Fokus im Querformat', 'Untere Leiste während des Trainings ausblenden')}
+    ${sw('focus', 'Fokus beim Training', 'Untere Leiste und Programmauswahl während des Trainings ausblenden – im Hoch- und Querformat')}
+    <div class="set"><div class="l">Große Anzeige<small>Auch durch Antippen der großen Zahl im Training</small><div class="chips" style="margin-top:8px">${Object.keys(BIG).map(k => `<button class="chip ${cfg.big === k ? 'on' : ''}" data-big="${k}">${BIG[k]}</button>`).join('')}</div></div></div>
     ${sw('keepOn', 'Bildschirm anlassen', 'Während des Trainings')}
     ${sw('vibrate', 'Vibration', 'Bei Start und Ziel')}
+    <div class="sec-t">Samsung Health</div>
+    ${sw('hc', 'Einheiten teilen', hcInfo())}
+    ${cfg.hc ? `<div class="set"><div class="l">Bisherige Einheiten übertragen<small>${sessions.filter(x => !x.hc).length} noch nicht übertragen</small></div><button class="btn" id="sHcAll">Übertragen</button></div>` : ''}
     <div class="sec-t">Daten</div>
     <div class="set"><div class="l">Einheiten exportieren<small>${sessions.length} Einheiten als CSV in Downloads/RuderWerk</small></div><button class="btn" id="sExp">Export</button></div>
     <div class="set"><div class="l">Einheiten importieren<small>RuderWerk-CSV einlesen</small></div><button class="btn" id="sImp">Import</button></div>
@@ -651,21 +1256,36 @@ function renderSettings() {
     <div class="set"><div class="l">Infos & Neuerungen<small>Was RuderWerk kann</small></div><button class="btn" id="sNews">Anzeigen</button></div>
     <div class="set"><div class="l">Datenschutz<small>Alles bleibt auf deinem Handy</small></div><button class="btn" id="sPriv">Lesen</button></div>
     <div class="set"><div class="l">App-Berechtigungen</div><button class="btn" id="sInfo">Öffnen</button></div>
-    <div class="foot">RuderWerk ${VER}<br>Unterstützt Rudergeräte mit FTMS-Bluetooth, Concept2 PM5 und Pulsgurte</div>`;
+    <div class="foot">RuderWerk ${VER}<br>Unterstützt Rudergeräte mit FTMS-Bluetooth, Concept2 PM5 und Pulsgurte<br>Andere Geräte über den Datenrekorder</div>`;
+}
+function hcInfo() {
+  const st = N && N.hcState ? N.hcState() : 'none';
+  if (st === 'none') return 'Über Health Connect – ab Android 14';
+  if (st === 'noperm') return cfg.hc ? 'Erlaubnis fehlt – Schalter erneut antippen' : 'Als Rudertraining mit Strecke, kcal und Puls über Health Connect';
+  return 'Aktiv – in Samsung Health unter Einstellungen › Health Connect die Synchronisierung einschalten';
 }
 $('#settings').addEventListener('change', e => {
   const k = e.target.dataset.cfg; if (!k) return;
   cfg[k] = e.target.checked; saveCfg();
   if (k === 'autoConnect' && cfg[k]) autoConnect();
+  if (k === 'hc' && cfg[k]) hcEnable();
+  if (k === 'voice' && cfg[k] && N && N.speak) say('Ansagen sind an.', true);
+  if (k === 'hc') renderSettings();
   renderLive(); renderCtrl();
 });
 $('#settings').addEventListener('click', e => {
   const or = e.target.closest('[data-or]');
   if (or) { cfg.orient = or.dataset.or; saveCfg(); if (N) N.setOrientation(cfg.orient); renderSettings(); return; }
+  const ve = e.target.closest('[data-ve]'); if (ve) { cfg.voiceEvery = ve.dataset.ve; saveCfg(); return renderSettings(); }
+  const vw = e.target.closest('[data-vw]'); if (vw) { const k = vw.dataset.vw; cfg.voiceWhat = cfg.voiceWhat.includes(k) ? cfg.voiceWhat.filter(x => x !== k) : cfg.voiceWhat.concat(k); saveCfg(); return renderSettings(); }
+  const bg = e.target.closest('[data-big]'); if (bg) { cfg.big = bg.dataset.big; saveCfg(); renderLive(); return renderSettings(); }
   const st = e.target.closest('[data-st]');
   if (st) { const k = st.dataset.st, [d, lo, hi] = STEP[k]; cfg[k] = Math.min(hi, Math.max(lo, cfg[k] + d * +st.dataset.dir)); saveCfg(); renderSettings(); renderLive(); return; }
   const id = e.target.id;
   if (id === 'sOpenScan') openScan();
+  if (id === 'sRec') openRecorder();
+  if (id === 'sVoice') { if (!N || !N.speak) return toast('Ansagen nur in der App'); const v = cfg.voice; cfg.voice = true; say('500 Meter. Pace 2 Minuten 5. Schlagzahl 24. Puls 142.', true); cfg.voice = v; }
+  if (id === 'sHcAll') hcSyncAll();
   if (id === 'sPerm') N.requestPerms();
   if (id === 'sBt') N.enableBt();
   if (id === 'sExp') exportCsv();
@@ -684,6 +1304,9 @@ const ART = {
   live: '<svg viewBox="0 0 120 120"><text x="60" y="58" text-anchor="middle" class="ft" style="font:200 30px Manrope">2:04</text><path class="m" d="M16 72H104"/><path d="M16 92l12-8 10 4 12-10 10 6 12-12 10 4 12-6" class="float"/><path class="a" d="M16 84H104" stroke-dasharray="3 4"/></svg>',
   chart: '<svg viewBox="0 0 120 120"><path class="m" d="M18 98H102"/><path d="M28 98V70M44 98V56M60 98V76M76 98V42"/><path class="a" d="M92 98V30"/><path class="m" d="M20 40q20-14 40-4t40-12"/></svg>',
   trophy: '<svg viewBox="0 0 120 120"><path d="M42 28h36v18a18 18 0 0 1-36 0z"/><path class="m" d="M42 34H30a10 10 0 0 0 12 16M78 34h12a10 10 0 0 1-12 16"/><path d="M60 64v14M46 92h28M50 92l4-14h12l4 14"/><circle class="fa pulse" cx="60" cy="42" r="4"/></svg>',
+  cups: '<svg viewBox="0 0 120 120"><g class="float"><path d="M44 30h32v16a16 16 0 0 1-32 0z"/><path class="m" d="M44 35H34a9 9 0 0 0 10 14M76 35h10a9 9 0 0 1-10 14"/><path d="M60 62v12M48 88h24M52 88l3-14h10l3 14"/></g><circle class="fa pulse" cx="60" cy="42" r="4"/><path class="m" d="M18 104q10-6 20 0t20 0t20 0t20 0"/></svg>',
+  int: '<svg viewBox="0 0 120 120"><path class="m" d="M14 96H106"/><path d="M20 96V60h14v36M44 96V60h14v36M68 96V60h14v36"/><path class="a" d="M92 96V60h14v36"/><path class="m" d="M34 78h10M58 78h10M82 78h10" stroke-dasharray="2 3"/><circle class="fa pulse" cx="99" cy="44" r="4"/></svg>',
+  voice: '<svg viewBox="0 0 120 120"><path d="M30 50h14l18-14v48L44 70H30z"/><path class="a wave" d="M74 48a16 16 0 0 1 0 24"/><path class="m" d="M84 38a30 30 0 0 1 0 44"/></svg>',
   turn: '<svg viewBox="0 0 120 120"><rect class="m" x="40" y="18" width="40" height="66" rx="7"/><g class="float"><rect x="22" y="46" width="76" height="44" rx="7"/><path class="a" d="M34 76q14-6 26 0t26 0"/></g><path class="m" d="M92 30a26 26 0 0 1 4 18l-5-4"/></svg>',
   nav: '<svg viewBox="0 0 120 120"><rect class="m" x="26" y="14" width="68" height="92" rx="10"/><path class="m" d="M26 88H94"/><circle class="ft" cx="40" cy="97" r="2"/><circle class="fm" cx="53" cy="97" r="2"/><circle class="fm" cx="67" cy="97" r="2"/><circle class="fa pulse" cx="80" cy="97" r="2.4"/><path d="M38 34h44M38 46h30M38 58h38"/></svg>'
 };
@@ -692,10 +1315,15 @@ const INTRO = [
   {art: 'radar', t: 'Gerät suchen', p: 'Oben rechts startest du die Suche. RuderWerk erkennt Rudergeräte mit FTMS-Bluetooth, den Concept2 PM5 und Pulsgurte. Das letzte Gerät verbindet sich beim nächsten Öffnen von selbst.'},
   {art: 'live', t: 'Live rudern', p: 'Große Pace-Anzeige, Zeit, Meter, Schlagzahl, Watt und Puls. Wähle Frei, eine Distanz oder eine Zeit. Losrudern startet das Training, Stehenbleiben pausiert es. Die Zielpace zeigt, ob du vorn oder hinten liegst.'},
   {art: 'chart', t: 'Auswertung', p: 'Woche, Monat, Jahr: Meter, Zeit, Ø Pace, Wochenziel und Trend. Jede Einheit mit Kurven, Splits und Pulszonen.'},
+  {art: 'cups', t: 'Spiele, Pokale & Pläne', p: 'Ruder gegen dein Geisterboot, gewinne Regatten, halte die Pace oder jag Watt. Sammle Pokale, steig im Level auf und ruder virtuell den Rhein hinunter – von Konstanz bis zur Nordsee. Trainingspläne sagen dir, was als Nächstes dran ist.'},
   {art: 'trophy', t: 'Bestzeiten', p: 'RuderWerk findet in jeder Einheit deine schnellsten 500 m, 1.000 m, 2.000 m, 5.000 m und 10.000 m – auch mitten im Training.'},
   {art: 'nav', t: 'Feedback & Updates', p: 'Unten findest du Feedback und Einstellungen. Neue Versionen werden bei jedem Start gesucht und direkt in der App installiert. Ohne Gerät? Probier das Demo-Rudergerät in der Suche.'}
 ];
 const NEWS = [
+  {v: '1.2', art: 'int', t: 'Intervalle', p: '8 × 500 m, 4 × 1.000 m, Pyramide, Tabata und dein eigenes Intervall. Pausen laufen automatisch, jede Wiederholung wird einzeln ausgewertet.'},
+  {v: '1.2', art: 'cups', t: 'Spiele & Pokale', p: 'Geisterboot gegen deine Bestzeit, Regatta gegen Neckar, Rhein und Donau, Pace halten und Watt-Jagd. Dazu 43 Pokale, Level, Serien und die Rhein-Reise im neuen Bereich „Erfolge“.'},
+  {v: '1.2', art: 'voice', t: 'Sprachansagen', p: 'Alle 500 m oder jede Minute sagt RuderWerk Pace, Schlagzahl oder Puls an. Dazu Countdown in den Pausen, „Noch 100 Meter“ und dein Ergebnis.'},
+  {v: '1.2', art: 'chart', t: 'Trainingspläne & Samsung Health', p: 'Vier Pläne von Einsteiger bis 2.000 m schneller. Einheiten landen auf Wunsch über Health Connect in Samsung Health. Für Geräte ohne FTMS gibt es den Datenrekorder.'},
   {v: '1.1', art: 'turn', t: 'Querformat', p: 'Dreh das Handy: Im Querformat steht die Pace groß links, alle Werte und die Kurve rechts. Während des Trainings blendet sich die untere Leiste aus. In den Einstellungen wählst du Automatisch, Hochformat oder Querformat.'},
   {v: '1.0', art: 'boat', t: 'Erste Version', p: 'Bluetooth-Suche, Live-Training mit Zielpace, automatischer Start und Pause, Auswertung mit Bestzeiten, Splits und Pulszonen, CSV-Export und -Import.'}
 ];
@@ -733,8 +1361,8 @@ $('#newsClose').addEventListener('click', closeNews);
 /* ---------- Feedback ---------- */
 const FB = {
   type: ['Lob', 'Fehler', 'Idee / Wunsch', 'Design', 'Frage', 'Sonstiges'],
-  area: ['Gerätesuche', 'Verbindung', 'Live-Werte', 'Training', 'Auswertung', 'Bestzeiten', 'Puls', 'Export/Import', 'Updates', 'Design', 'Sonstiges'],
-  quick: ['Gerät wird nicht gefunden', 'Verbindung bricht ab', 'Werte stimmen nicht', 'Meter fehlen', 'Puls fehlt', 'Auto-Start/Pause klappt nicht', 'Mehr Trainingsprogramme', 'Intervalle gewünscht', 'Update klappt nicht', 'Gefällt mir sehr']
+  area: ['Gerätesuche', 'Verbindung', 'Datenrekorder', 'Live-Werte', 'Training', 'Intervalle', 'Spiele', 'Pokale/Level', 'Rhein-Reise', 'Trainingspläne', 'Sprachansagen', 'Samsung Health', 'Auswertung', 'Bestzeiten', 'Puls', 'Export/Import', 'Updates', 'Design', 'Sonstiges'],
+  quick: ['Ansage zu leise/laut', 'Samsung Health zeigt nichts', 'Mehr Spiele', 'Gerät wird nicht gefunden', 'Verbindung bricht ab', 'Werte stimmen nicht', 'Meter fehlen', 'Puls fehlt', 'Auto-Start/Pause klappt nicht', 'Mehr Trainingsprogramme', 'Intervalle gewünscht', 'Update klappt nicht', 'Gefällt mir sehr']
 };
 const fbSel = {type: 'Lob', area: new Set(), quick: new Set(), rate: 0};
 function fbRender() {
@@ -838,6 +1466,7 @@ function show(v) {
   $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   if (v === 'stats') renderStats();
   if (v === 'set') renderSettings();
+  if (v === 'goals') renderGoals();
 }
 $('#nav').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) show(b.dataset.v); });
 

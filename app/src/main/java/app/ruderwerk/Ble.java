@@ -43,7 +43,8 @@ public class Ble {
     static UUID c2(int v) { return UUID.fromString(String.format("ce06%04x-43e5-11e4-916c-0800200c9a66", v)); }
 
     static final UUID FTMS = u16(0x1826), ROWER = u16(0x2AD1), HRS = u16(0x180D), HRM = u16(0x2A37),
-            CCCD = u16(0x2902), BAS = u16(0x180F), BAT = u16(0x2A19);
+            CCCD = u16(0x2902), BAS = u16(0x180F), BAT = u16(0x2A19),
+            DIS = u16(0x180A), MANU = u16(0x2A29), MODEL = u16(0x2A24), FW = u16(0x2A26);
     static final UUID C2_DISC = c2(0x0000), C2_SVC = c2(0x0030), C2_GEN = c2(0x0031), C2_ADD1 = c2(0x0032),
             C2_ADD2 = c2(0x0033), C2_STROKE = c2(0x0035), C2_STROKE2 = c2(0x0036);
 
@@ -172,6 +173,21 @@ public class Ble {
         links.clear();
     }
 
+    static String shortU(UUID u) {
+        String s = u.toString();
+        return s.endsWith("-0000-1000-8000-00805f9b34fb") && s.startsWith("0000") ? s.substring(4, 8) : s;
+    }
+
+    static String props(int p) {
+        StringBuilder b = new StringBuilder();
+        if ((p & BluetoothGattCharacteristic.PROPERTY_READ) != 0) b.append('R');
+        if ((p & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0) b.append('W');
+        if ((p & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) b.append('w');
+        if ((p & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) b.append('N');
+        if ((p & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) b.append('I');
+        return b.toString();
+    }
+
     private class Link extends BluetoothGattCallback {
         final String role, addr;
         final String name;
@@ -179,7 +195,8 @@ public class Ble {
         boolean wanted = true;
         int tries = 0;
         String proto = "";
-        final ArrayDeque<BluetoothGattDescriptor> q = new ArrayDeque<>();
+        /** Warteschlange: BluetoothGattDescriptor = Benachrichtigung einschalten, BluetoothGattCharacteristic = lesen. */
+        final ArrayDeque<Object> q = new ArrayDeque<>();
 
         Link(String role, String addr, String name) { this.role = role; this.addr = addr; this.name = name; }
 
@@ -250,6 +267,25 @@ public class Ble {
                     proto = "ftms";
                 }
                 sub(gatt, HRS, HRM); // manche Geräte reichen den Puls durch
+                if (proto.isEmpty()) {
+                    // Unbekanntes Protokoll: alles abonnieren, was Daten sendet → Datenrekorder
+                    proto = "raw";
+                    for (BluetoothGattService sv : gatt.getServices()) {
+                        UUID su = sv.getUuid();
+                        if (su.equals(u16(0x1800)) || su.equals(u16(0x1801)) || su.equals(DIS) || su.equals(HRS)) continue;
+                        for (BluetoothGattCharacteristic c : sv.getCharacteristics()) {
+                            int pr = c.getProperties();
+                            if ((pr & (BluetoothGattCharacteristic.PROPERTY_NOTIFY | BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0) {
+                                try { gatt.setCharacteristicNotification(c, true); } catch (Exception ignored) {}
+                                BluetoothGattDescriptor d = c.getDescriptor(CCCD);
+                                if (d != null) q.add(d);
+                            }
+                        }
+                    }
+                }
+                services(gatt);
+                BluetoothGattService dis = gatt.getService(DIS);
+                if (dis != null) for (UUID cu : new UUID[]{MANU, MODEL, FW}) { BluetoothGattCharacteristic c = dis.getCharacteristic(cu); if (c != null) q.add(c); }
             }
             if (proto.isEmpty()) {
                 state("unsupported");
@@ -258,11 +294,9 @@ public class Ble {
                 return;
             }
             BluetoothGattService bs = gatt.getService(BAS);
+            if (bs != null && bs.getCharacteristic(BAT) != null) q.add(bs.getCharacteristic(BAT));
             state("on");
             next(gatt);
-            if (bs != null && bs.getCharacteristic(BAT) != null) {
-                h.postDelayed(() -> { try { gatt.readCharacteristic(bs.getCharacteristic(BAT)); } catch (Exception ignored) {} }, 2500);
-            }
         }
 
         boolean sub(BluetoothGatt gatt, UUID svc, UUID ch) {
@@ -276,10 +310,28 @@ public class Ble {
             return true;
         }
 
+        void services(BluetoothGatt gatt) {
+            try {
+                org.json.JSONArray a = new org.json.JSONArray();
+                for (BluetoothGattService sv : gatt.getServices()) {
+                    StringBuilder sb = new StringBuilder(shortU(sv.getUuid())).append(':');
+                    for (BluetoothGattCharacteristic c : sv.getCharacteristics()) sb.append(' ').append(shortU(c.getUuid())).append('[').append(props(c.getProperties())).append(']');
+                    a.put(sb.toString());
+                }
+                JSONObject o = new JSONObject(); o.put("list", a);
+                sink.call("onServices", o.toString());
+            } catch (Exception ignored) {}
+        }
+
         @SuppressWarnings("deprecation")
         void next(BluetoothGatt gatt) {
-            BluetoothGattDescriptor d = q.poll();
-            if (d == null) return;
+            Object op = q.poll();
+            if (op == null) return;
+            if (op instanceof BluetoothGattCharacteristic) {
+                try { if (!gatt.readCharacteristic((BluetoothGattCharacteristic) op)) next(gatt); } catch (Exception e) { next(gatt); }
+                return;
+            }
+            BluetoothGattDescriptor d = (BluetoothGattDescriptor) op;
             byte[] v = (d.getCharacteristic().getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
                     ? BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE : BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;
             try {
@@ -301,16 +353,35 @@ public class Ble {
         }
 
         @Override
-        public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic c, byte[] v, int status) { data(c.getUuid(), v); }
+        public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic c, byte[] v, int status) { data(c.getUuid(), v); next(gatt); }
 
         @SuppressWarnings("deprecation")
         @Override
         public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic c, int status) {
-            if (Build.VERSION.SDK_INT < 33) data(c.getUuid(), c.getValue());
+            if (Build.VERSION.SDK_INT < 33) { data(c.getUuid(), c.getValue()); next(gatt); }
         }
 
         void data(UUID u, byte[] v) {
             if (v == null || v.length == 0) return;
+            if (u.equals(MANU) || u.equals(MODEL) || u.equals(FW)) {
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("k", u.equals(MANU) ? "Hersteller" : u.equals(MODEL) ? "Modell" : "Firmware");
+                    o.put("v", new String(v, java.nio.charset.StandardCharsets.UTF_8).trim());
+                    sink.call("onInfo", o.toString());
+                } catch (Exception ignored) {}
+                return;
+            }
+            if ("raw".equals(proto) && !u.equals(HRM) && !u.equals(BAT)) {
+                try {
+                    StringBuilder hx = new StringBuilder();
+                    for (byte x : v) hx.append(String.format("%02x ", x & 0xff));
+                    JSONObject o = new JSONObject();
+                    o.put("u", shortU(u)); o.put("h", hx.toString().trim());
+                    sink.call("onRaw", o.toString());
+                } catch (Exception ignored) {}
+                return;
+            }
             JSONObject o = Parse.parse(u, v);
             if (o == null || o.length() == 0) return;
             try { o.put("role", role); } catch (Exception ignored) {}
