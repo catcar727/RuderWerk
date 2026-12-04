@@ -475,3 +475,11 @@ body.racing .spark-wrap{display:none}
 .shbg canvas{display:block;width:72px;height:90px;border-radius:10px;border:1px solid var(--line2);margin-bottom:4px}
 .shbg.on{color:var(--tx)}.shbg.on canvas{border-color:var(--warm)}
 .nt .btn{padding:6px 12px;font-size:12px}
+
+/* Reiter Erfolge: weißer Lichtschein */
+nav button[data-v="goals"]{color:var(--tx2);text-shadow:0 0 6px rgba(255,255,255,.9),0 0 16px rgba(255,255,255,.55),0 0 28px rgba(255,255,255,.3)}
+nav button[data-v="goals"]:before{content:"";position:absolute;left:50%;top:50%;width:86px;height:40px;margin:-22px 0 0 -43px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,255,255,.34),rgba(255,255,255,.13) 55%,rgba(255,255,255,0));pointer-events:none;animation:goalGlow 3.2s ease-in-out infinite}
+nav button[data-v="goals"].on{color:var(--tx)}
+nav button[data-v="goals"].on:before{background:radial-gradient(closest-side,rgba(255,255,255,.45),rgba(255,255,255,.18) 55%,rgba(255,255,255,0))}
+@keyframes goalGlow{0%,100%{opacity:.7;transform:scale(.94)}50%{opacity:1;transform:scale(1.06)}}
+@media (prefers-reduced-motion:reduce){nav button[data-v="goals"]:before{animation:none}}

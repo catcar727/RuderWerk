@@ -1,5 +1,2 @@
-RuderWerk 1.5
-- Erfolge teilen: Pokal oder Level als Bild mit deinen Werten
-- Sechs Hintergründe: Morgensee, Rhein, Abendrot, Nacht, Regatta, Gold
-- Format 4:5 Beitrag oder 9:16 Story, teilen oder unter Bilder/RuderWerk speichern
-- Teilen-Knopf auch bei neu erreichten Pokalen nach der Einheit
+RuderWerk 1.6
+- Weißer Lichtschein um den Reiter „Erfolge“ in der unteren Leiste

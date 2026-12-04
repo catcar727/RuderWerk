@@ -1665,6 +1665,7 @@ const INTRO = [
   {art: 'nav', t: 'Feedback & Updates', p: 'Unten findest du Feedback und Einstellungen. Neue Versionen werden bei jedem Start gesucht und direkt in der App installiert. Ohne Gerät? Probier das Demo-Rudergerät in der Suche.'}
 ];
 const NEWS = [
+  {v: '1.6', art: 'cups', t: 'Leuchtende Erfolge', p: 'Der Reiter „Erfolge“ in der unteren Leiste hat jetzt einen weißen Lichtschein, damit du Pokale, Level und die Rhein-Reise schneller findest.'},
   {v: '1.5', art: 'cups', t: 'Erfolge teilen', p: 'Teile einen Pokal oder dein Level als Bild – mit deinen Werten auf einem von sechs Hintergründen: Morgensee, Rhein, Abendrot, Nacht, Regatta oder Gold. Als Beitrag im Format 4:5 oder als Story in 9:16, direkt teilen oder als Bild speichern.'},
   {v: '1.4', art: 'radar', t: 'Rekorder für Geräte mit dunklem Display', p: 'Schaltet dein Rudergerät beim Verbinden sein Display ab, wartet es auf Befehle der App. RuderWerk lädt jetzt sofort den kompletten Geräte-Aufbau hoch und liest alle Werte einmal aus. Phasen lassen sich mit einem Tipp markieren.'},
   {v: '1.3', art: 'radar', t: 'Automatischer Datenrekorder', p: 'Rudergeräte ohne FTMS: Die Rohdaten werden jetzt automatisch hochgeladen, niemand muss etwas teilen. Wer rudert, kann optional eintragen, was das Display zeigt.'},
